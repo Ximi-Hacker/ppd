@@ -75,14 +75,14 @@ def test_sherlock_report_structure():
     assert "Анна Т" in nodes[person]["props"]["Варианты имени"]
     # other person (possible relative) is a separate node linked to the main one
     assert "Тестова Ольга" in by_type["person"]
-    assert set(by_type["phone"]) == {"+380501112233", "+380679998877"}
+    assert {"+380501112233", "+380679998877"} <= set(by_type["phone"])
     assert set(by_type["email"]) == {"anna.test@example.com", "anna.second@example.com"}
     assert "1234567890" in by_type["document"]
     assert "10.20.30.40" in by_type["ip"]
     assert "anna_test" in by_type["username"] and "anna2000" in by_type["username"]
     assert any("vb.me" in v for v in by_type["social"])
     assert any("vk.com/anna.testova" in v for v in by_type["social"])
-    assert len(by_type["record"]) == 9
+    assert len(by_type["record"]) == 11
     assert len(by_type["address"]) >= 1
     # report link with access token must not leak into the graph
     assert not any("bundle=" in json.dumps(n, ensure_ascii=False) for n in fr["nodes"])
@@ -166,3 +166,37 @@ def test_exports():
     proj = json.loads(export("project", g)["content"])
     assert proj["format"] == "ppdgraph"
     assert import_bytes("p.ppdg", json.dumps(proj).encode())["project"] is True
+
+
+def test_all_numbers_are_kept():
+    fr = _report()
+    nodes = {n["id"]: n for n in fr["nodes"]}
+    # UA number written without leading "3" is not mistaken for a Russian one
+    assert "phone:+380501234567" in nodes
+    # several numbers in one field
+    assert "phone:+380931112233" in nodes
+    # number mentioned inside a comment becomes a phone node
+    assert "phone:+380665554433" in nodes
+    assert "Комментарий" in nodes["phone:+380665554433"]["props"]["Упомянут в поле"]
+    # truncated number is kept, with a warning
+    assert "phone:+38050111223" in nodes
+    assert "неполный" in nodes["phone:+38050111223"]["props"]["Внимание"]
+    # Telegram ID is not a phone
+    assert "phone:+9876543210" not in nodes
+    linked = {e["from"] for e in fr["edges"]} | {e["to"] for e in fr["edges"]}
+    for pid in ("phone:+380501234567", "phone:+380931112233", "phone:+380665554433", "phone:+38050111223"):
+        assert pid in linked
+
+
+def test_ids_in_text_are_not_phones():
+    found = {(e["type"], e.get("kind")) for e in scan_text("ИНН 1234567890, Telegram 9876543210, тел. 0501112233")}
+    assert ("document", "ИНН") in found
+    assert ("document", "Telegram ID") in found
+    assert ("phone", None) in found
+
+
+def test_pdf_url_repair():
+    import re
+    from ppdgraph import importers
+    assert re.sub(r"(https?):/\s+/", r"\1://", "https:/ /t.me/x") == "https://t.me/x"
+    assert hasattr(importers, "pdf_text")

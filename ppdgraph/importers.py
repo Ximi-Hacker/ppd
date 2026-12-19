@@ -18,6 +18,18 @@ from .entities import (
 )
 
 
+def phone_warning(value: str) -> str:
+    """Flag numbers that look truncated/odd but are kept anyway (old or mistyped numbers still matter)."""
+    d = re.sub(r"\D", "", value)
+    if d.startswith("380") and len(d) != 12:
+        return f"номер неполный или с ошибкой ({len(d)} цифр вместо 12) — возможно, опечатка в базе"
+    if d.startswith("7") and len(d) == 11:
+        return ""
+    if len(d) < 10:
+        return "короткий номер — возможно, без кода страны"
+    return ""
+
+
 class GraphBuilder:
     def __init__(self, source: str | None = None):
         self.nodes: dict[str, dict] = {}
@@ -31,11 +43,20 @@ class GraphBuilder:
             return None
         if normalize:
             type_, value = coerce(type_, value)
+            if type_ == "phone" and not re.fullmatch(r"\+?\d+", value):
+                found = [e for e in scan_text(value) if e["type"] == "phone"]
+                if not found:
+                    return None
+                value = found[0]["value"]
         nid = node_id or make_id(type_, value)
         node = self.nodes.get(nid)
         if node is None:
             node = {"id": nid, "type": type_, "value": value, "props": {}, "notes": ""}
             self.nodes[nid] = node
+            if type_ == "phone":
+                note = phone_warning(value)
+                if note:
+                    node["props"]["Внимание"] = note
         for k, v in (props or {}).items():
             self.set_prop(nid, k, v)
         return nid
@@ -506,7 +527,12 @@ def import_sherlock_report(text: str, filename: str, attach_to: str | None = Non
                     names.append(v)
                     continue
                 if nk in _REPORT_IDENTIFIER_KEYS:
-                    vals = _split_list(v) if nk in ("города покупок",) else [v]
+                    if nk in ("города покупок",):
+                        vals = _split_list(v)
+                    elif "телефон" in nk or nk == "email":
+                        vals = [x for x in re.split(r"[,;]\s*", v) if x.strip()]
+                    else:
+                        vals = [v]
                     for one in vals:
                         nid, label = _value_node(b, k, one)
                         if nid:
@@ -526,7 +552,7 @@ def import_sherlock_report(text: str, filename: str, attach_to: str | None = Non
                     details["Имя в источнике"] = n
             phones = [i for i, _ in ids if b.nodes[i]["type"] == "phone"]
             anchor = person or (phones[0] if phones else (ids[0][0] if ids else None))
-            short = re.sub(r"^(Клиенты|Пользователи|Заказы|Заказы из|Информация об)\s+", "", title)
+            short = short_title(title)
             rid = b.add("record", f"{title} #{rec_no}", None, normalize=False,
                         node_id=f"record:{rec_no}:{title.lower()}")
             b.nodes[rid]["value"] = title
@@ -538,9 +564,22 @@ def import_sherlock_report(text: str, filename: str, attach_to: str | None = Non
                 for k, v in details.items():
                     if k.lower() in _REPORT_PHONE_PROPS:
                         b.set_prop(phones[0], k, v)
+            # any phone / email / link mentioned inside other fields is kept as a node too
+            mentioned = []
+            for k, v in details.items():
+                for ent in scan_text(f"{k}: {v}"):
+                    if ent["type"] in ("phone", "email", "social", "website", "document"):
+                        mid = b.add(ent["type"], ent["value"], {"Вид": ent["kind"]} if ent.get("kind") else None)
+                        b.set_prop(mid, "Упомянут в поле", f"{k} ({short_title(title)})")
+                        mentioned.append(mid)
+            if not anchor and mentioned:
+                anchor = mentioned[0]
             for nid, _k in ids:
                 if nid != anchor:
                     b.link(anchor, nid, short)
+            for mid in mentioned:
+                if mid != anchor:
+                    b.link(anchor, mid, f"{short}: упоминание")
             b.link(anchor or report_id, rid, "запись")
             if person and person != main_person and main_person:
                 b.link(main_person, person, "возможно связан")
@@ -548,6 +587,10 @@ def import_sherlock_report(text: str, filename: str, attach_to: str | None = Non
     summary = (f"Отчёт Sherlock: личностей {len(persons)}, записей {n_rec}, "
                f"узлов {len(b.nodes)}, связей {len(b.edges)}")
     return b.fragment(summary)
+
+
+def short_title(title: str) -> str:
+    return re.sub(r"^(Клиенты|Пользователи|Заказы|Заказы из|Информация об)\s+", "", title)
 
 
 def _blocks(lines: list[str]) -> list[dict]:
@@ -715,8 +758,8 @@ def import_text(text: str, filename: str, attach_to: str | None = None) -> dict:
     for ent in scan_text(text):
         if ent["id"] in taken:
             continue
-        nid = b.add(ent["type"], ent["value"])
-        b.link(root, nid, "")
+        nid = b.add(ent["type"], ent["value"], {"Вид": ent["kind"]} if ent.get("kind") else None)
+        b.link(root, nid, ent.get("kind") or "")
     return b.fragment(f"Текст: найдено узлов {len(b.nodes)}")
 
 
@@ -725,7 +768,8 @@ def pdf_text(raw: bytes) -> str:
     logging.getLogger("pypdf").setLevel(logging.ERROR)
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(raw))
-    return "\n".join((p.extract_text() or "") for p in reader.pages)
+    text = "\n".join((p.extract_text() or "") for p in reader.pages)
+    return re.sub(r"(https?):/\s+/", r"\1://", text)  # PDF breaks "https://" into "https:/ /"
 
 
 # ----------------------------------------------------------------------------------

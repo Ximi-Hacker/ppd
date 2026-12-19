@@ -138,6 +138,8 @@ def normalize_phone(raw: str) -> str | None:
         return "+" + digits
     if len(digits) == 10 and digits.startswith("0"):       # 0671234567 -> +380671234567
         return "+38" + digits
+    if len(digits) == 11 and digits.startswith("80"):      # 80671234567 -> +380671234567 (UA, "3" lost)
+        return "+3" + digits
     if len(digits) == 11 and digits.startswith("8"):       # 89161234567 -> +79161234567
         return "+7" + digits[1:]
     if len(digits) == 12 and digits.startswith("380"):
@@ -340,6 +342,18 @@ def scan_text(text: str) -> list[dict]:
                 if len(digits) < 9 or (not raw.startswith("+") and len(set(digits)) < 3):
                     continue
                 t, v = "phone", normalize_phone(raw) or raw
+                ctx = text[max(0, m.start() - 40):m.start()].lower()
+                kw = re.search(r"(инн|іпн|ипн|рнокпп|снилс|паспорт|telegram id|tg id|\bid\b|\bид\b|telegram)\W*$", ctx)
+                if kw and not raw.startswith("+"):
+                    word = kw.group(1)
+                    kind_ = "Telegram ID" if word in ("telegram", "telegram id", "tg id") else word.upper()
+                    v = re.sub(r"\D", "", raw)
+                    taken.append((m.start(), m.end()))
+                    eid = make_id("document", v)
+                    if eid not in seen:
+                        seen.add(eid)
+                        found.append({"type": "document", "value": v, "id": eid, "kind": kind_})
+                    continue
             elif kind == "birthdate":
                 t, v = detect_plain(raw)
                 if t != "birthdate":
