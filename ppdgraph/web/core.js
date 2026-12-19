@@ -1,4 +1,4 @@
-/* PPD Graph core: entity types, type detection, importers and exporters.
+/* GHOSTNET core: entity types, type detection, importers and exporters.
    Runs in the browser (window.PPDCore) and in Node (module.exports) for tests. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
@@ -8,24 +8,24 @@
 
   // ============================================================ entity types
   const ENTITY_TYPES = {
-    person:       { label: "Человек",          color: "#4f8cff", maltego: "maltego.Person",       mprop: "person.fullname" },
-    phone:        { label: "Телефон",          color: "#2ecc71", maltego: "maltego.PhoneNumber",  mprop: "phonenumber" },
-    email:        { label: "Email",            color: "#f1c40f", maltego: "maltego.EmailAddress", mprop: "email" },
-    username:     { label: "Никнейм",          color: "#9b59b6", maltego: "maltego.Alias",        mprop: "alias" },
-    social:       { label: "Соцсеть",          color: "#e67e22", maltego: "maltego.URL",          mprop: "url" },
-    website:      { label: "Сайт / URL",       color: "#1abc9c", maltego: "maltego.URL",          mprop: "url" },
-    domain:       { label: "Домен",            color: "#16a085", maltego: "maltego.Domain",       mprop: "fqdn" },
-    ip:           { label: "IP-адрес",         color: "#7f8c8d", maltego: "maltego.IPv4Address",  mprop: "ipv4-address" },
-    address:      { label: "Адрес",            color: "#e74c3c", maltego: "maltego.Location",     mprop: "location.name" },
-    location:     { label: "Город / место",    color: "#c0392b", maltego: "maltego.Location",     mprop: "location.name" },
-    document:     { label: "Документ",         color: "#d35400", maltego: "maltego.Phrase",       mprop: "text" },
-    organization: { label: "Организация",      color: "#34495e", maltego: "maltego.Organization", mprop: "title" },
-    birthdate:    { label: "Дата рождения",    color: "#ff6b9d", maltego: "maltego.Phrase",       mprop: "text" },
-    car:          { label: "Автомобиль",       color: "#95a5a6", maltego: "maltego.Phrase",       mprop: "text" },
-    card:         { label: "Банк. карта",      color: "#27ae60", maltego: "maltego.Phrase",       mprop: "text" },
-    record:       { label: "Запись источника", color: "#6c7a89", maltego: "maltego.Phrase",       mprop: "text" },
-    file:         { label: "Отчёт / файл",     color: "#bdc3c7", maltego: "maltego.Document",     mprop: "url" },
-    note:         { label: "Заметка",          color: "#a0a4ab", maltego: "maltego.Phrase",       mprop: "text" },
+    person:       { label: "Человек",          color: "#22d3ee", maltego: "maltego.Person",       mprop: "person.fullname" },
+    phone:        { label: "Телефон",          color: "#34d399", maltego: "maltego.PhoneNumber",  mprop: "phonenumber" },
+    email:        { label: "Email",            color: "#facc15", maltego: "maltego.EmailAddress", mprop: "email" },
+    username:     { label: "Никнейм",          color: "#a78bfa", maltego: "maltego.Alias",        mprop: "alias" },
+    social:       { label: "Соцсеть",          color: "#fb923c", maltego: "maltego.URL",          mprop: "url" },
+    website:      { label: "Сайт / URL",       color: "#2dd4bf", maltego: "maltego.URL",          mprop: "url" },
+    domain:       { label: "Домен",            color: "#5eead4", maltego: "maltego.Domain",       mprop: "fqdn" },
+    ip:           { label: "IP-адрес",         color: "#94a3b8", maltego: "maltego.IPv4Address",  mprop: "ipv4-address" },
+    address:      { label: "Адрес",            color: "#f87171", maltego: "maltego.Location",     mprop: "location.name" },
+    location:     { label: "Город / место",    color: "#ef4444", maltego: "maltego.Location",     mprop: "location.name" },
+    document:     { label: "Документ",         color: "#f59e0b", maltego: "maltego.Phrase",       mprop: "text" },
+    organization: { label: "Организация",      color: "#60a5fa", maltego: "maltego.Organization", mprop: "title" },
+    birthdate:    { label: "Дата рождения",    color: "#f472b6", maltego: "maltego.Phrase",       mprop: "text" },
+    car:          { label: "Автомобиль",       color: "#cbd5e1", maltego: "maltego.Phrase",       mprop: "text" },
+    card:         { label: "Банк. карта",      color: "#4ade80", maltego: "maltego.Phrase",       mprop: "text" },
+    record:       { label: "Запись источника", color: "#64748b", maltego: "maltego.Phrase",       mprop: "text" },
+    file:         { label: "Отчёт / файл",     color: "#e2e8f0", maltego: "maltego.Document",     mprop: "url" },
+    note:         { label: "Заметка",          color: "#9ca3af", maltego: "maltego.Phrase",       mprop: "text" },
   };
 
   const RELATIONS = new Set([
@@ -553,7 +553,7 @@
 
   function importJson(data, filename, attachTo) {
     if (isObj(data) && data.format === "ppdgraph")
-      return { nodes: data.nodes || [], edges: data.edges || [], root: null, summary: "Проект PPD Graph", project: true, title: data.title };
+      return { nodes: data.nodes || [], edges: data.edges || [], root: null, summary: "Проект GHOSTNET", project: true, title: data.title };
     const b = new GraphBuilder(filename);
     walk(b, data, attachTo || null, null, fileRoot(b, filename, attachTo));
     return b.fragment();
@@ -1152,11 +1152,15 @@
 
   /** Self-contained read-only viewer. assets: {html, css, vis, icons, core, app}. */
   function exportHtml(g, assets) {
-    let html = assets.html;
-    // images first, while the template has no inlined code yet
-    for (const [path, uri] of Object.entries(assets.images || {})) html = html.split(`"${path}"`).join(`"${uri}"`);
+    // images/fonts first, while the template has no inlined code yet
+    const withImages = (t) => {
+      for (const [path, uri] of Object.entries(assets.images || {})) t = t.split(`"${path}"`).join(`"${uri}"`);
+      return t;
+    };
+    let html = withImages(assets.html);
+    const css = withImages(assets.css);
     const inline = [
-      [/<link rel="stylesheet" href="style.css">/, `<style>\n${assets.css}\n</style>`],
+      [/<link rel="stylesheet" href="style.css">/, `<style>\n${css}\n</style>`],
       [/<script src="vendor\/vis-network.min.js"><\/script>/, `<script>${scriptSafe(assets.vis)}</script>`],
       [/<script src="icons.js"><\/script>/, `<script>${scriptSafe(assets.icons)}</script>`],
       [/<script src="core.js"><\/script>/, `<script>${scriptSafe(assets.core)}</script>`],

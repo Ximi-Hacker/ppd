@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "ppdgraph", "web")
 BRAND = os.path.join(WEB, "brand")
-BG = (15, 17, 21)
+BG = (5, 8, 12)
 
 
 def default_logo(size=1024) -> Image.Image:
@@ -53,7 +53,12 @@ def square(img: Image.Image, size: int) -> Image.Image:
 
 def make_icons(src: Image.Image) -> None:
     os.makedirs(BRAND, exist_ok=True)
-    square(src, 768).save(os.path.join(BRAND, "logo.png"), optimize=True)
+    # logo: round, transparent outside the circle (splash reticle, toolbar)
+    lg = square(src, 400).convert("RGBA")
+    mask = Image.new("L", lg.size, 0)
+    ImageDraw.Draw(mask).ellipse([14, 14, 386, 386], fill=255)
+    lg.putalpha(mask.filter(ImageFilter.GaussianBlur(6)))
+    lg.quantize(256, method=Image.FASTOCTREE).save(os.path.join(BRAND, "logo.png"), optimize=True)
     for s in (180, 192, 512):
         square(src, s).save(os.path.join(BRAND, f"icon-{s}.png"), optimize=True)
     # maskable: keep the picture inside the 80% safe zone
@@ -68,8 +73,11 @@ def set_name(name: str) -> None:
     html = open(idx, encoding="utf-8").read()
     html = re.sub(r'(<meta name="apple-mobile-web-app-title" content=")[^"]*(")', rf"\g<1>{name}\g<2>", html)
     html = re.sub(r"<title>[^<]*</title>", f"<title>{name}</title>", html)
-    html = re.sub(r'(<div class="splash-name" id="splash-name">)[^<]*(</div>)', rf"\g<1>{name}\g<2>", html)
-    html = re.sub(r'(<span class="brand-name">)[^<]*(</span>)', rf"\g<1>{name}\g<2>", html)
+    # wordmark: last 3 letters glow cyan ("GHOST" + "NET")
+    head, tail = (name[:-3], name[-3:]) if len(name) > 4 else (name, "")
+    word = f'<span class="g">{head}</span><span class="n">{tail}</span>'
+    html = re.sub(r'(<div class="sp-word" id="splash-name">).*?(</div>)', lambda m: m.group(1) + word + m.group(2), html)
+    html = re.sub(r'(<span class="brand-name">).*?(</span></div>)', lambda m: m.group(1) + word + m.group(2), html)
     open(idx, "w", encoding="utf-8").write(html)
     man_p = os.path.join(WEB, "manifest.webmanifest")
     man = json.load(open(man_p, encoding="utf-8"))

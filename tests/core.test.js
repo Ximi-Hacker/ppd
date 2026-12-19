@@ -149,7 +149,9 @@ test("exports", async () => {
   const web = path.join(__dirname, "..", "ppdgraph", "web");
   const read = (f) => fs.readFileSync(path.join(web, f), "utf8");
   const assets = { html: read("index.html"), css: read("style.css"), vis: read("vendor/vis-network.min.js"), icons: read("icons.js"),
-    core: read("core.js"), app: read("app.js"), images: { "brand/logo.png": "data:image/png;base64,AAAA", "brand/icon-192.png": "data:image/png;base64,BBBB" } };
+    core: read("core.js"), app: read("app.js"), images: { "brand/logo.png": "data:image/png;base64,AAAA", "brand/icon-192.png": "data:image/png;base64,BBBB",
+      "brand/splash-bg.jpg": "data:image/jpeg;base64,CCCC", "vendor/fonts/orbitron-500.woff2": "data:font/woff2;base64,DDDD",
+      "vendor/fonts/orbitron-700.woff2": "data:font/woff2;base64,EEEE" } };
   const html = C.exportGraph("html", g, assets).text;
   // 5 <script> elements (vis, icons, core, data, app); nothing inside may close a script early
   assert.equal((html.match(/<\/script>/g) || []).length, 5);
@@ -157,6 +159,7 @@ test("exports", async () => {
   assert.ok(html.includes("Тест <\\/script>"));
   const outside = html.replace(/<script>[\s\S]*?<\/script>/g, "");  // markup outside inlined code
   assert.ok(!/<script src=|href="style.css"|brand\/|manifest/.test(outside), outside.match(/<script src=|href="style.css"|brand\/|manifest/));
+  assert.ok(!/url\("(brand|vendor)\//.test(html), "css assets must be inlined too");
   assert.ok(html.includes("window.PPD_VIEWER = true"));
   const gm = C.exportGraph("graphml", g).text;
   assert.equal((gm.match(/<node /g) || []).length, g.nodes.length);

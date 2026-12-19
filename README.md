@@ -1,4 +1,7 @@
-# PPD Graph
+# GHOSTNET
+
+**OSINT • ANALYSIS • VISUALIZATION**
+
 
 Программа для визуализации данных о человеке в виде графа связей (в стиле Maltego) — **на компьютере и на iPhone**
 (а также Android и в любом браузере): одна и та же программа, один и тот же код.
@@ -25,7 +28,7 @@ python main.py            # отдельное окно
 python main.py --browser  # то же самое, но во вкладке браузера
 ```
 
-**Собрать .exe** (чтобы запускать без Python): `build_exe.bat` → `dist\PPDGraph\PPDGraph.exe`.
+**Собрать .exe** (чтобы запускать без Python): `build_exe.bat` → `dist\GHOSTNET\GHOSTNET.exe`.
 
 ### iPhone / Android
 
@@ -83,7 +86,7 @@ AA1234BB                   → Автомобиль
 | Формат | Для чего |
 |---|---|
 | **HTML-файл** | **Главный способ поделиться.** Один файл, открывается в любом браузере (даже без интернета), без установки программы. Интерактивный: масштаб, поиск, свойства узлов, фильтр типов. Только просмотр |
-| Проект `.ppdg` | Продолжить работу в PPD Graph (у себя или у коллеги с программой) |
+| Проект `.ppdg` | Продолжить работу в GHOSTNET (у себя или у коллеги с программой) |
 | Maltego `.mtgx` | Открыть граф в Maltego (File → Open) |
 | CSV для Maltego | Maltego → Import → Import Graph from Table (запасной вариант) |
 | GraphML | Gephi, yEd, Cytoscape |

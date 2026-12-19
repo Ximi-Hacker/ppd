@@ -3,44 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1115">
+<meta name="theme-color" content="#05080c">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="PPD Graph">
-<title>PPD Graph</title>
+<meta name="apple-mobile-web-app-title" content="GHOSTNET">
+<title>GHOSTNET</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="brand/icon-180.png">
 <link rel="icon" href="brand/icon-192.png">
-<style>html,body{background:#0f1115}</style>
+<style>html,body{background:#05080c}</style>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="splash" class="splash" aria-hidden="true">
-  <svg class="splash-net" viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet">
-    <g class="sn-lines">
-      <line x1="200" y1="200" x2="70" y2="90"/><line x1="200" y1="200" x2="335" y2="80"/>
-      <line x1="200" y1="200" x2="360" y2="230"/><line x1="200" y1="200" x2="300" y2="350"/>
-      <line x1="200" y1="200" x2="95" y2="335"/><line x1="200" y1="200" x2="35" y2="215"/>
-      <line x1="70" y1="90" x2="35" y2="215"/><line x1="335" y1="80" x2="360" y2="230"/>
-      <line x1="300" y1="350" x2="95" y2="335"/>
-    </g>
-    <g class="sn-nodes">
-      <circle cx="70" cy="90" r="7" style="--c:#2ecc71;--d:.15s"/><circle cx="335" cy="80" r="6" style="--c:#f1c40f;--d:.3s"/>
-      <circle cx="360" cy="230" r="8" style="--c:#e67e22;--d:.45s"/><circle cx="300" cy="350" r="6" style="--c:#e74c3c;--d:.6s"/>
-      <circle cx="95" cy="335" r="7" style="--c:#9b59b6;--d:.75s"/><circle cx="35" cy="215" r="5" style="--c:#1abc9c;--d:.9s"/>
-    </g>
-  </svg>
-  <div class="splash-center">
-    <div class="splash-photo"><img id="splash-img" src="brand/logo.png" alt=""></div>
-    <div class="splash-name" id="splash-name">PPD Graph</div>
-    <div class="splash-sub">граф связей</div>
-    <div class="splash-bar"><i></i></div>
+  <div class="sp-bg"></div>
+  <div class="sp-scan"></div>
+  <div class="sp-hud"><i></i><i></i><i></i><i></i></div>
+  <div class="sp-tag">DISCOVER. <b>CONNECT.</b> INVESTIGATE.</div>
+  <div class="sp-stats">
+    <div class="sp-stat"><small>ENTITIES</small><b data-count="entities">0</b></div>
+    <div class="sp-stat"><small>LINKS</small><b data-count="links">0</b></div>
+    <div class="sp-stat"><small>SOURCES</small><b data-count="sources">0</b></div>
+    <div class="sp-stat"><small>ENTITY TYPES</small><b data-count="types">0</b></div>
   </div>
+  <div class="sp-center">
+    <div class="sp-reticle">
+      <svg class="sp-ring r1" viewBox="0 0 200 200"><circle cx="100" cy="100" r="96"/><g><line x1="100" y1="6" x2="100" y2="14" transform="rotate(0 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(10 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(20 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(30 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(40 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(50 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(60 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(70 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(80 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(90 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(100 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(110 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(120 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(130 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(140 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(150 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(160 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(170 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(180 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(190 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(200 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(210 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(220 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(230 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(240 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(250 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(260 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(270 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(280 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(290 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(300 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(310 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(320 100 100)"/><line x1="100" y1="6" x2="100" y2="14" transform="rotate(330 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(340 100 100)"/><line x1="100" y1="6" x2="100" y2="10" transform="rotate(350 100 100)"/></g></svg>
+      <svg class="sp-ring r2" viewBox="0 0 200 200"><circle cx="100" cy="100" r="90" pathLength="100"/></svg>
+      <svg class="sp-ring r3" viewBox="0 0 200 200"><path d="M100 2v18M100 180v18M2 100h18M180 100h18"/></svg>
+      <img id="splash-img" src="brand/logo.png" alt="">
+    </div>
+    <div class="sp-word" id="splash-name"><span class="g">GHOST</span><span class="n">NET</span></div>
+    <div class="sp-sub"><i></i>OSINT • ANALYSIS • VISUALIZATION<i></i></div>
+  </div>
+  <div class="sp-load">
+    <div class="sp-load-t"><span id="sp-step">Initializing modules...</span><b id="sp-pct">0%</b></div>
+    <div class="sp-load-bar"><i id="sp-bar"></i></div>
+  </div>
+  <div class="sp-ver">v0.2 · OSINT GRAPH</div>
 </div>
 
 <header class="toolbar">
-  <div class="brand"><img class="brand-logo" src="brand/icon-192.png" alt=""><span class="brand-name">PPD Graph</span></div>
+  <div class="brand"><img class="brand-logo" src="brand/logo.png" alt=""><span class="brand-name"><span class="g">GHOST</span><span class="n">NET</span></span></div>
   <input id="title" class="title-input" type="text" value="Новый граф" spellcheck="false" aria-label="Название графа">
   <div class="tb-group edit-only desk">
     <button id="btn-new" title="Новый граф">Новый</button>
@@ -104,9 +109,12 @@ https://instagram.com/ivan"></textarea>
   </aside>
 
   <section class="center" id="center">
+    <div class="net-bg"></div>
     <div id="net"></div>
+    <div class="hud-corners"><i></i><i></i><i></i><i></i></div>
     <div id="empty" class="empty">
       <div class="empty-box">
+        <img class="empty-logo" src="brand/logo.png" alt="">
         <h2>Граф пуст</h2>
         <p>Загрузите отчёт Sherlock (TXT / JSON / PDF), CSV или Excel —<br>или добавьте данные вручную.</p>
         <button id="btn-import2" class="accent edit-only">Импорт данных</button>
@@ -156,6 +164,7 @@ https://instagram.com/ivan"></textarea>
 </div>
 
 <footer class="status">
+  <span class="online"><i></i>GHOSTNET</span>
   <span id="status-counts"></span>
   <span id="status-msg"></span>
 </footer>

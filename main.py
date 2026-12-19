@@ -1,4 +1,4 @@
-"""PPD Graph launcher.
+"""GHOSTNET launcher.
 
     python main.py            desktop window (needs pywebview)
     python main.py --browser  open in the default web browser instead
@@ -10,7 +10,7 @@ from ppdgraph.api import run_browser, run_desktop
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="PPD Graph")
+    ap = argparse.ArgumentParser(description="GHOSTNET")
     ap.add_argument("--browser", action="store_true", help="открыть в браузере вместо отдельного окна")
     ap.add_argument("--port", type=int, default=0, help="порт для режима --browser")
     ap.add_argument("--no-open", action="store_true", help="не открывать браузер автоматически")

@@ -18,9 +18,9 @@ WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 def app_name() -> str:
     try:
         with open(os.path.join(os.path.dirname(WEB_DIR), "brand.json"), encoding="utf-8") as f:
-            return json.load(f).get("name") or "PPD Graph"
+            return json.load(f).get("name") or "GHOSTNET"
     except (OSError, ValueError):
-        return "PPD Graph"
+        return "GHOSTNET"
 
 
 class Api:
@@ -71,7 +71,7 @@ def run_desktop(debug: bool = False) -> None:
     _server, url = start_server()
     api = Api()
     api.window = webview.create_window(app_name(), url=url, js_api=api, width=1400, height=880,
-                                       min_size=(900, 600), background_color="#0f1115")
+                                       min_size=(900, 600), background_color="#05080c")
     data_dir = os.path.join(os.path.expanduser("~"), ".ppdgraph")
     os.makedirs(data_dir, exist_ok=True)
     try:  # keep localStorage (autosave) between runs

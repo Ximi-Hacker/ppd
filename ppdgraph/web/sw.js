@@ -1,9 +1,10 @@
 /* Offline support: app files are cached; when online the newest version is always fetched first. */
-const CACHE = "ppdgraph-v2";
+const CACHE = "ghostnet-v3";
 const SHELL = [
   "./", "index.html", "style.css", "app.js", "core.js", "icons.js", "manifest.webmanifest",
   "vendor/vis-network.min.js", "vendor/pdf.min.js", "vendor/pdf.worker.min.js",
-  "brand/logo.png", "brand/icon-180.png", "brand/icon-192.png", "brand/icon-512.png", "brand/icon-maskable-512.png",
+  "brand/logo.png", "brand/splash-bg.jpg", "vendor/fonts/orbitron-500.woff2", "vendor/fonts/orbitron-700.woff2",
+  "brand/icon-180.png", "brand/icon-192.png", "brand/icon-512.png", "brand/icon-maskable-512.png",
 ];
 
 self.addEventListener("install", (e) => {

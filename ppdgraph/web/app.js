@@ -1,4 +1,4 @@
-/* PPD Graph — UI. Works as the desktop app (pywebview), in browser mode (HTTP API)
+/* GHOSTNET — UI. Works as the desktop app (pywebview), in browser mode (HTTP API)
    and as the read-only viewer embedded into exported HTML files (window.PPD_VIEWER). */
 (function () {
   "use strict";
@@ -48,7 +48,11 @@
     const dataUri = async (u) => { const b = await (await get(u)).blob(); return await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); }); };
     const [html, css, vis, icons, core, app, logo, icon] = await Promise.all([text("index.html"), text("style.css"), text("vendor/vis-network.min.js"),
       text("icons.js"), text("core.js"), text("app.js"), dataUri("brand/logo.png"), dataUri("brand/icon-192.png")]);
-    return (assetsCache = { html, css, vis, icons, core, app, images: { "brand/logo.png": logo, "brand/icon-192.png": icon } });
+    const extra = ["brand/splash-bg.jpg", "vendor/fonts/orbitron-500.woff2", "vendor/fonts/orbitron-700.woff2"];
+    const extraUris = await Promise.all(extra.map(dataUri));
+    const images = { "brand/logo.png": logo, "brand/icon-192.png": icon };
+    extra.forEach((p, i) => { images[p] = extraUris[i]; });
+    return (assetsCache = { html, css, vis, icons, core, app, images });
   }
 
   // ------------------------------------------------------------------ state
@@ -71,8 +75,11 @@
     const meta = TYPES[type] || TYPES.note || { color: "#888" };
     const path = (window.PPD_ICON_PATHS || {})[type] || (window.PPD_ICON_PATHS || {}).note || "";
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">` +
-      `<circle cx="32" cy="32" r="30" fill="${meta.color}" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>` +
-      `<g transform="translate(14 14) scale(1.5)"><path fill="#ffffff" d="${path}"/></g></svg>`;
+      `<defs><radialGradient id="g" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="${meta.color}" stop-opacity="0.35"/>` +
+      `<stop offset="1" stop-color="#05080c" stop-opacity="0.95"/></radialGradient></defs>` +
+      `<circle cx="32" cy="32" r="29" fill="url(#g)" stroke="${meta.color}" stroke-width="3"/>` +
+      `<circle cx="32" cy="32" r="24" fill="none" stroke="${meta.color}" stroke-opacity="0.35" stroke-width="1"/>` +
+      `<g transform="translate(17 17) scale(1.25)"><path fill="${meta.color}" d="${path}"/></g></svg>`;
     return (iconCache[type] = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg));
   }
   function iconImg(type, big) {
@@ -101,6 +108,7 @@
     return {
       id: n.id, label: short(n.type === "record" ? n.value : n.value), image: iconUrl(n.type), shape: "image",
       size: base + Math.min(16, deg * 0.9), title: tooltip(n), hidden: hiddenTypes.has(n.type),
+      shadow: { enabled: true, color: ((TYPES[n.type] || {}).color || "#22d3ee") + "aa", size: 14, x: 0, y: 0 },
     };
   }
   function visEdge(e) { return { id: e.id, from: e.from, to: e.to, label: e.label ? short(e.label, 40) : undefined }; }
@@ -687,13 +695,15 @@
       autoResize: true,
       nodes: {
         shape: "image", size: 18,
-        font: { color: "#dfe3ea", size: 12, face: "Segoe UI, system-ui, sans-serif", strokeWidth: 3, strokeColor: "#15181e" },
+        font: { color: "#cfeff5", size: 12, face: "Segoe UI, system-ui, sans-serif", strokeWidth: 4, strokeColor: "#05080c" },
         shapeProperties: { useBorderWithImage: false, interpolation: true },
-        chosen: { node: (values) => { values.size *= 1.2; } , label: (values) => { values.color = "#ffffff"; values.mod = "bold"; } },
+        chosen: { node: (values) => { values.size *= 1.2; values.shadowSize = 28; values.shadowColor = "#22d3ee"; },
+          label: (values) => { values.color = "#ffffff"; values.mod = "bold"; } },
       },
       edges: {
-        color: { color: "#4a5466", highlight: "#5b93ff", hover: "#7a879c" }, width: 1.2, selectionWidth: 1.5,
-        font: { color: "#9aa3b2", size: 10, strokeWidth: 3, strokeColor: "#15181e", align: "middle" },
+        color: { color: "rgba(34,211,238,0.38)", highlight: "#67e8f9", hover: "#22d3ee" }, width: 1.2, selectionWidth: 2,
+        shadow: { enabled: true, color: "rgba(34,211,238,0.35)", size: 6, x: 0, y: 0 },
+        font: { color: "#7fb3bf", size: 10, strokeWidth: 3, strokeColor: "#05080c", align: "middle" },
         smooth: { enabled: true, type: "continuous", roundness: 0.3 },
         arrows: { to: { enabled: false } },
       },
@@ -816,11 +826,48 @@
     setPh(); window.matchMedia("(max-width: 820px)").addEventListener("change", setPh);
   }
 
+  // ------------------------------------------------------------------ splash
+  // The bar follows real start-up steps, but never runs faster than the animation (min ~2.6 s, tap to skip).
+  const SPLASH_MIN = 2600;
+  let splashReal = 0, splashLabel = "Initializing modules...", splashTimer = null, splashSkip = false;
+  function splashStep(pct, label) { splashReal = Math.max(splashReal, pct); if (label) splashLabel = label; }
+  function splashTick() {
+    const sp = $("splash");
+    if (!sp) return;
+    const t = (performance.now() - T0) / SPLASH_MIN;
+    const shown = splashSkip ? 100 : Math.min(splashReal, Math.round(100 * Math.min(1, 1 - Math.pow(1 - t, 2))));
+    $("sp-bar").style.width = shown + "%";
+    $("sp-pct").textContent = shown + "%";
+    $("sp-step").textContent = shown >= 100 ? "Ready" : splashLabel;
+  }
+  function splashCounters() {
+    const sources = [...nodes.values()].filter((n) => n.type === "file").length;
+    const target = { entities: nodes.size, links: edges.size, sources, types: Object.keys(TYPES).length };
+    const t1 = performance.now();
+    const run = () => {
+      const k = Math.min(1, (performance.now() - t1) / 1300), e = 1 - Math.pow(1 - k, 3);
+      document.querySelectorAll("#splash [data-count]").forEach((b) => { b.textContent = Math.round(target[b.dataset.count] * e).toLocaleString("ru-RU"); });
+      if (k < 1 && $("splash")) requestAnimationFrame(run);
+    };
+    setTimeout(run, 700);
+  }
+  function startSplash() {
+    const sp = $("splash");
+    if (!sp) return;
+    sp.addEventListener("click", () => { splashSkip = true; });
+    splashTimer = setInterval(splashTick, 50);
+  }
   function hideSplash() {
     const sp = $("splash");
     if (!sp) return;
-    const wait = Math.max(0, 1700 - (performance.now() - T0));
-    setTimeout(() => { sp.classList.add("gone"); setTimeout(() => sp.remove(), 700); }, wait);
+    splashStep(100, "Ready");
+    const done = () => {
+      splashTick();
+      if (!splashSkip && performance.now() - T0 < SPLASH_MIN + 250) return setTimeout(done, 60);
+      clearInterval(splashTimer);
+      setTimeout(() => { sp.classList.add("gone"); setTimeout(() => sp.remove(), 800); }, splashSkip ? 0 : 250);
+    };
+    done();
   }
 
   function registerServiceWorker() {
@@ -829,9 +876,13 @@
   }
 
   async function main() {
+    startSplash();
+    splashStep(25, "Loading graph engine...");
     TYPES = Core.ENTITY_TYPES;
     initNetwork();
+    splashStep(45, "Loading entity modules...");
     initUI();
+    splashStep(65, "Restoring investigation...");
     if (VIEWER && window.PPD_DATA) {
       loadProject(window.PPD_DATA);
       document.title = (window.PPD_DATA.title || "Граф");
@@ -843,8 +894,10 @@
       } catch (e) { /* ignore */ }
       if (!restored) changed(true);
     }
+    splashStep(85, "Linking entities...");
     showDetails();
     updateCounts();
+    splashCounters();
     hideSplash();
     registerServiceWorker();
   }
