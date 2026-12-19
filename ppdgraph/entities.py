@@ -22,7 +22,8 @@ ENTITY_TYPES: dict[str, dict] = {
     "birthdate":    {"label": "Дата рождения",  "color": "#ff6b9d", "maltego": "maltego.Phrase",        "mprop": "text"},
     "car":          {"label": "Автомобиль",     "color": "#95a5a6", "maltego": "maltego.Phrase",        "mprop": "text"},
     "card":         {"label": "Банк. карта",    "color": "#27ae60", "maltego": "maltego.Phrase",        "mprop": "text"},
-    "file":         {"label": "Файл-источник",  "color": "#bdc3c7", "maltego": "maltego.Document",      "mprop": "url"},
+    "record":       {"label": "Запись источника", "color": "#6c7a89", "maltego": "maltego.Phrase",      "mprop": "text"},
+    "file":         {"label": "Отчёт / файл",  "color": "#bdc3c7", "maltego": "maltego.Document",      "mprop": "url"},
     "note":         {"label": "Заметка",        "color": "#a0a4ab", "maltego": "maltego.Phrase",        "mprop": "text"},
 }
 
@@ -81,7 +82,8 @@ SOCIAL_SITES = {
     "threads.net": "Threads", "mastodon.social": "Mastodon", "spotify.com": "Spotify",
     "flickr.com": "Flickr", "vimeo.com": "Vimeo", "patreon.com": "Patreon",
     "behance.net": "Behance", "dribbble.com": "Dribbble", "quora.com": "Quora",
-    "livejournal.com": "LiveJournal", "my.mail.ru": "Мой Мир", "wa.me": "WhatsApp",
+    "livejournal.com": "LiveJournal", "my.mail.ru": "Мой Мир", "wa.me": "WhatsApp", "vb.me": "Viber", "viber.com": "Viber", "love.ru": "Love.ru",
+    "mamba.ru": "Mamba", "badoo.com": "Badoo", "tinder.com": "Tinder", "olx.ua": "OLX", "olx.kz": "OLX",
     "about.me": "About.me", "pastebin.com": "Pastebin", "chess.com": "Chess.com",
     "duolingo.com": "Duolingo", "linktr.ee": "Linktree", "keybase.io": "Keybase",
 }
@@ -116,7 +118,6 @@ SCAN_PATTERNS = [
     ("ip", re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")),
     ("card", re.compile(r"(?<!\d)(?:\d{4}[ -]?){3}\d{4}(?!\d)")),
     ("phone", re.compile(r"(?<![\w+])(?:\+\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)\d{2,4}[\s-]?\d{2}[\s-]?\d{2}(?!\d)")),
-    ("birthdate", re.compile(r"(?<!\d)(?:\d{1,2}[./]\d{1,2}[./](?:19|20)\d{2}|(?:19|20)\d{2}-\d{2}-\d{2})(?!\d)")),
 ]
 
 
@@ -326,6 +327,8 @@ def scan_text(text: str) -> list[dict]:
                 continue
             raw = m.group(0).rstrip(".,;:")
             if kind == "url":
+                if "sherlock-report" in raw.lower():
+                    continue
                 t, v = detect_plain(raw)
             elif kind == "card":
                 digits = re.sub(r"\D", "", raw)

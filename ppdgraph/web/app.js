@@ -1,0 +1,786 @@
+/* PPD Graph — UI. Works as the desktop app (pywebview), in browser mode (HTTP API)
+   and as the read-only viewer embedded into exported HTML files (window.PPD_VIEWER). */
+(function () {
+  "use strict";
+
+  const VIEWER = !!window.PPD_VIEWER;
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, attrs = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "class") e.className = v;
+      else if (k === "text") e.textContent = v;
+      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? "" : v);
+    }
+    for (const kid of kids.flat()) if (kid != null) e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    return e;
+  };
+
+  // ------------------------------------------------------------------ backend
+  const Backend = {
+    mode: "none",
+    async init() {
+      if (VIEWER) return (this.mode = "viewer");
+      if (window.PPD_HTTP_API) return (this.mode = "http");
+      if (window.pywebview && window.pywebview.api) return (this.mode = "desktop");
+      await new Promise((res) => {
+        const t = setTimeout(res, 6000);
+        window.addEventListener("pywebviewready", () => { clearTimeout(t); res(); }, { once: true });
+      });
+      this.mode = window.pywebview && window.pywebview.api ? "desktop" : "none";
+    },
+    async call(name, ...args) {
+      if (this.mode === "desktop") return await window.pywebview.api[name](...args);
+      if (this.mode === "http") {
+        const r = await fetch("/api/" + name, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ args }) });
+        const j = await r.json();
+        if (j.error) throw new Error(j.error);
+        return j.result;
+      }
+      throw new Error("Нет связи с программой (запустите main.py)");
+    },
+  };
+
+  // ------------------------------------------------------------------ state
+  let TYPES = {};
+  const nodes = new Map();  // id -> {id,type,value,props,notes}
+  const edges = new Map();  // id -> {id,from,to,label}
+  const hiddenTypes = new Set();
+  let nodesDS, edgesDS, network;
+  let selectedNodes = [], selectedEdge = null;
+  let linkFrom = null;
+  const undoStack = [];
+  let edgeSeq = 0;
+
+  const edgeKey = (a, b) => (a < b ? a + "\u0001" + b : b + "\u0001" + a);
+
+  // ------------------------------------------------------------------ icons
+  const iconCache = {};
+  function iconUrl(type) {
+    if (iconCache[type]) return iconCache[type];
+    const meta = TYPES[type] || TYPES.note || { color: "#888" };
+    const path = (window.PPD_ICON_PATHS || {})[type] || (window.PPD_ICON_PATHS || {}).note || "";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">` +
+      `<circle cx="32" cy="32" r="30" fill="${meta.color}" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>` +
+      `<g transform="translate(14 14) scale(1.5)"><path fill="#ffffff" d="${path}"/></g></svg>`;
+    return (iconCache[type] = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg));
+  }
+  function iconImg(type, big) {
+    return el("img", { class: "ico" + (big ? " big" : ""), src: iconUrl(type), alt: "" });
+  }
+  const typeLabel = (t) => (TYPES[t] ? TYPES[t].label : t);
+
+  // ------------------------------------------------------------------ vis sync
+  const short = (s, n = 34) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+  function degree(id) {
+    let d = 0;
+    for (const e of edges.values()) if (e.from === id || e.to === id) d++;
+    return d;
+  }
+  function tooltip(n) {
+    const lines = [typeLabel(n.type) + ": " + n.value];
+    for (const [k, v] of Object.entries(n.props || {})) lines.push(k + ": " + short(String(v), 120));
+    if (n.notes) lines.push("—", short(n.notes, 300));
+    const div = document.createElement("div");
+    div.textContent = lines.join("\n");
+    return div;
+  }
+  function visNode(n) {
+    const deg = degree(n.id);
+    const base = n.type === "record" ? 13 : n.type === "file" ? 22 : 18;
+    return {
+      id: n.id, label: short(n.type === "record" ? n.value : n.value), image: iconUrl(n.type), shape: "image",
+      size: base + Math.min(16, deg * 0.9), title: tooltip(n), hidden: hiddenTypes.has(n.type),
+    };
+  }
+  function visEdge(e) { return { id: e.id, from: e.from, to: e.to, label: e.label ? short(e.label, 40) : undefined }; }
+
+  function refreshNodes(ids) {
+    const items = [];
+    for (const id of ids) if (nodes.has(id)) items.push(visNode(nodes.get(id)));
+    if (items.length) nodesDS.update(items);
+  }
+
+  // ------------------------------------------------------------------ mutations
+  function snapshot() {
+    if (VIEWER) return;
+    undoStack.push(JSON.stringify(serialize()));
+    if (undoStack.length > 60) undoStack.shift();
+  }
+  function undo() {
+    const s = undoStack.pop();
+    if (!s) return toast("Нечего отменять");
+    loadProject(JSON.parse(s), { keepUndo: true });
+    toast("Отменено");
+  }
+
+  function mergeProps(target, props) {
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === undefined || v === null || v === "") continue;
+      const old = target[k];
+      if (!old) target[k] = String(v);
+      else if (!String(old).split(";").map((x) => x.trim()).includes(String(v).trim())) target[k] = old + "; " + v;
+    }
+  }
+
+  function addNode(n, pos) {
+    const ex = nodes.get(n.id);
+    if (ex) {
+      mergeProps(ex.props, n.props);
+      if (n.notes && !ex.notes.includes(n.notes)) ex.notes = (ex.notes ? ex.notes + "\n" : "") + n.notes;
+      return ex.id;
+    }
+    const node = { id: n.id, type: n.type || "note", value: String(n.value ?? ""), props: { ...(n.props || {}) }, notes: n.notes || "" };
+    nodes.set(node.id, node);
+    const v = visNode(node);
+    if (pos) { v.x = pos.x; v.y = pos.y; }
+    nodesDS.add(v);
+    return node.id;
+  }
+
+  function addEdge(from, to, label) {
+    if (!from || !to || from === to || !nodes.has(from) || !nodes.has(to)) return null;
+    label = (label || "").trim();
+    for (const e of edges.values()) {
+      if (edgeKey(e.from, e.to) === edgeKey(from, to)) {
+        if (label && !e.label.split(", ").includes(label)) {
+          e.label = e.label ? e.label + ", " + label : label;
+          edgesDS.update(visEdge(e));
+        }
+        return e.id;
+      }
+    }
+    const e = { id: "e" + ++edgeSeq + "_" + Date.now().toString(36), from, to, label };
+    edges.set(e.id, e);
+    edgesDS.add(visEdge(e));
+    refreshNodes([from, to]);
+    return e.id;
+  }
+
+  function deleteNodes(ids) {
+    const touched = new Set();
+    for (const id of ids) {
+      for (const e of [...edges.values()]) {
+        if (e.from === id || e.to === id) {
+          edges.delete(e.id); edgesDS.remove(e.id);
+          touched.add(e.from); touched.add(e.to);
+        }
+      }
+      nodes.delete(id); nodesDS.remove(id);
+    }
+    refreshNodes([...touched]);
+  }
+  function deleteEdge(id) {
+    const e = edges.get(id);
+    if (!e) return;
+    edges.delete(id); edgesDS.remove(id);
+    refreshNodes([e.from, e.to]);
+  }
+
+  function mergeInto(keepId, dropId) {
+    const keep = nodes.get(keepId), drop = nodes.get(dropId);
+    if (!keep || !drop) return;
+    mergeProps(keep.props, drop.props);
+    if (drop.value !== keep.value) mergeProps(keep.props, { "Другие значения": drop.value });
+    if (drop.notes) keep.notes = (keep.notes ? keep.notes + "\n" : "") + drop.notes;
+    const relink = [];
+    for (const e of edges.values()) {
+      if (e.from === dropId) relink.push([keepId, e.to, e.label]);
+      else if (e.to === dropId) relink.push([e.from, keepId, e.label]);
+    }
+    deleteNodes([dropId]);
+    for (const [a, b, l] of relink) addEdge(a, b, l);
+    refreshNodes([keepId]);
+  }
+
+  function changeNode(id, patch) {
+    const n = nodes.get(id);
+    if (!n) return;
+    Object.assign(n, patch);
+    refreshNodes([id]);
+    changed();
+  }
+
+  // ------------------------------------------------------------------ import / fragments
+  function mergeFragment(frag, opts = {}) {
+    const posGiven = frag.nodes.some((n) => typeof n.x === "number");
+    let center = null;
+    if (!posGiven && network && nodes.size) {
+      const view = network.getViewPosition();
+      center = { x: view.x + 300, y: view.y };
+    }
+    const added = [];
+    for (const n of frag.nodes) {
+      const isNew = !nodes.has(n.id);
+      const pos = typeof n.x === "number" ? { x: n.x, y: n.y }
+        : center ? { x: center.x + (Math.random() - 0.5) * 200, y: center.y + (Math.random() - 0.5) * 200 } : null;
+      addNode(n, pos);
+      if (isNew) added.push(n.id);
+    }
+    for (const e of frag.edges) addEdge(e.from, e.to, e.label);
+    refreshNodes(frag.nodes.map((n) => n.id));
+    if (!posGiven && !opts.noLayout) relayout();
+    changed();
+    return added;
+  }
+
+  async function importFiles(files) {
+    if (VIEWER || !files || !files.length) return;
+    const attach = $("attach-import").checked && selectedNodes.length === 1 ? selectedNodes[0] : null;
+    for (const f of files) {
+      try {
+        setStatus("Импорт: " + f.name + "…");
+        const b64 = await fileToBase64(f);
+        const frag = await Backend.call("import_file", f.name, b64, attach);
+        if (frag.project) {
+          if (nodes.size && !(await confirmBox("Открыть проект «" + f.name + "»? Текущий граф будет заменён."))) continue;
+          loadProject({ nodes: frag.nodes, edges: frag.edges, title: f.name.replace(/\.(ppdg|json)$/i, "") });
+          toast("Проект открыт: " + f.name);
+          continue;
+        }
+        snapshot();
+        const added = mergeFragment(frag);
+        if (nodes.size && $("title").value === "Новый граф" && frag.root && nodes.get(frag.root))
+          $("title").value = short(nodes.get(frag.root).value.replace(/^Отчёт Sherlock:\s*/, "Sherlock "), 60);
+        toast(f.name + ": " + frag.summary + (added.length ? " · новых узлов " + added.length : ""));
+        if (frag.root && nodes.has(frag.root)) select([frag.root]);
+      } catch (err) {
+        console.error(err);
+        toast("Ошибка импорта " + f.name + ": " + err.message, true);
+      } finally { setStatus(""); }
+    }
+  }
+
+  function fileToBase64(file) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).split(",")[1] || "");
+      r.onerror = () => rej(r.error);
+      r.readAsDataURL(file);
+    });
+  }
+
+  // ------------------------------------------------------------------ quick add
+  let previewTimer = null;
+  async function updatePreview() {
+    const box = $("quick-preview");
+    const text = $("quick").value;
+    box.replaceChildren();
+    if (!text.trim()) return;
+    try {
+      const forced = $("quick-type").value;
+      const items = await Backend.call("detect_lines", text);
+      for (const d of items) {
+        const t = forced || d.type;
+        box.append(el("div", { class: "chip" }, iconImg(t), el("span", { class: "t", text: typeLabel(t) + (d.relation ? " (" + d.relation + ")" : "") }),
+          el("span", { class: "v", text: forced ? "" : d.value })));
+      }
+    } catch (e) { /* ignore preview errors */ }
+  }
+
+  async function quickAdd() {
+    const text = $("quick").value;
+    if (!text.trim()) return;
+    let items;
+    try { items = await Backend.call("detect_lines", text); } catch (e) { return toast(e.message, true); }
+    const forced = $("quick-type").value;
+    snapshot();
+    let anchor = selectedNodes.length === 1 ? selectedNodes[0] : null;
+    const base = anchor && network ? network.getPositions([anchor])[anchor] : network ? network.getViewPosition() : { x: 0, y: 0 };
+    const created = [];
+    items.forEach((d, i) => {
+      const type = forced || d.type;
+      const value = forced ? d.value : d.value;
+      const id = forced ? type + ":" + value.toLowerCase() : d.id;
+      const props = d.kind ? { "Вид": d.kind } : {};
+      const ang = (i / Math.max(1, items.length)) * Math.PI * 2;
+      const nid = addNode({ id, type, value, props }, { x: base.x + Math.cos(ang) * 160, y: base.y + Math.sin(ang) * 160 });
+      if (!anchor) anchor = nid;
+      else addEdge(anchor, nid, d.relation || d.kind || "");
+      created.push(nid);
+    });
+    $("quick").value = "";
+    $("quick-preview").replaceChildren();
+    changed();
+    toast("Добавлено: " + created.length);
+    if (!selectedNodes.length && anchor) select([anchor]);
+    else showDetails();
+    network.fit({ animation: { duration: 300 } });
+  }
+
+  // ------------------------------------------------------------------ project (de)serialization
+  function serialize() {
+    const pos = network ? network.getPositions() : {};
+    return {
+      format: "ppdgraph", version: 1, title: $("title").value.trim() || "Граф",
+      nodes: [...nodes.values()].map((n) => ({ ...n, x: pos[n.id] ? Math.round(pos[n.id].x) : undefined, y: pos[n.id] ? Math.round(pos[n.id].y) : undefined })),
+      edges: [...edges.values()].map((e) => ({ from: e.from, to: e.to, label: e.label })),
+    };
+  }
+
+  function loadProject(p, opts = {}) {
+    nodes.clear(); edges.clear(); nodesDS.clear(); edgesDS.clear();
+    if (!opts.keepUndo) undoStack.length = 0;
+    if (p.title) $("title").value = p.title;
+    const hasPos = (p.nodes || []).some((n) => typeof n.x === "number");
+    network.setOptions({ physics: { enabled: false } });
+    for (const n of p.nodes || []) addNode(n, typeof n.x === "number" ? { x: n.x, y: n.y } : null);
+    for (const e of p.edges || []) addEdge(e.from, e.to, e.label);
+    refreshNodes([...nodes.keys()]);
+    select([]);
+    changed(true);
+    if (!hasPos) relayout(); else network.fit();
+  }
+
+  // ------------------------------------------------------------------ saving
+  async function saveOutput(out) {
+    if (Backend.mode === "desktop") {
+      const r = await Backend.call("save_file", out.filename, out.content ?? null, out.b64 ?? null);
+      if (r && r.ok) toast("Сохранено: " + r.path);
+      return;
+    }
+    let blob;
+    if (out.b64 !== undefined) {
+      const bin = atob(out.b64), arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      blob = new Blob([arr], { type: out.mime || "application/octet-stream" });
+    } else blob = new Blob([out.content], { type: (out.mime || "text/plain") + ";charset=utf-8" });
+    const a = el("a", { href: URL.createObjectURL(blob), download: out.filename });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast("Файл: " + out.filename);
+  }
+
+  async function doExport(fmt) {
+    $("export-menu").classList.remove("open");
+    if (!nodes.size) return toast("Граф пуст", true);
+    try {
+      if (fmt === "png") return await saveOutput(pngOutput());
+      setStatus("Выгрузка…");
+      const out = await Backend.call("export", fmt, serialize());
+      await saveOutput(out);
+      if (fmt === "html") toast("HTML-файл можно отправить кому угодно: он открывается в любом браузере без программы.");
+    } catch (e) { toast("Ошибка выгрузки: " + e.message, true); } finally { setStatus(""); }
+  }
+
+  function pngOutput() {
+    const src = network.canvas.frame.canvas;
+    const c = document.createElement("canvas");
+    c.width = src.width; c.height = src.height;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#15181e"; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(src, 0, 0);
+    const b64 = c.toDataURL("image/png").split(",")[1];
+    return { filename: ($("title").value.trim() || "graph") + ".png", mime: "image/png", b64 };
+  }
+
+  // ------------------------------------------------------------------ autosave
+  let autosaveTimer = null;
+  function changed(skipAutosave) {
+    updateLegend(); updateCounts();
+    $("empty").classList.toggle("hidden", nodes.size > 0);
+    if (selectedNodes.some((id) => !nodes.has(id))) selectedNodes = selectedNodes.filter((id) => nodes.has(id));
+    if (selectedEdge && !edges.has(selectedEdge)) selectedEdge = null;
+    if (VIEWER || skipAutosave === true) return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(() => {
+      try { localStorage.setItem("ppdgraph.autosave", JSON.stringify(serialize())); } catch (e) { /* quota */ }
+    }, 800);
+  }
+
+  // ------------------------------------------------------------------ layout
+  let hierarchical = false;
+  const PHYSICS = {
+    enabled: true, solver: "forceAtlas2Based",
+    forceAtlas2Based: { gravitationalConstant: -80, centralGravity: 0.008, springLength: 130, springConstant: 0.06, avoidOverlap: 0.6 },
+    stabilization: { enabled: true, iterations: 400, fit: true }, maxVelocity: 60, minVelocity: 1.5,
+  };
+  function relayout() {
+    if (hierarchical) {
+      network.setOptions({ layout: { hierarchical: { enabled: false } } });
+      hierarchical = false;
+    }
+    network.setOptions({ physics: PHYSICS });
+    network.stabilize(400);
+  }
+  function hierLayout() {
+    hierarchical = true;
+    network.setOptions({
+      layout: { hierarchical: { enabled: true, direction: "UD", sortMethod: "hubsize", levelSeparation: 170, nodeSpacing: 150, shakeTowards: "roots" } },
+      physics: { enabled: false },
+    });
+    // freeze positions so that nodes stay draggable without snapping back to levels
+    setTimeout(() => {
+      const pos = network.getPositions();
+      network.setOptions({ layout: { hierarchical: { enabled: false } }, physics: { enabled: false } });
+      hierarchical = false;
+      nodesDS.update(Object.entries(pos).map(([id, p]) => ({ id, x: p.x, y: p.y })));
+      network.fit();
+    }, 50);
+  }
+
+  // ------------------------------------------------------------------ selection & details
+  function select(ids) {
+    selectedNodes = ids.filter((id) => nodes.has(id));
+    selectedEdge = null;
+    network.setSelection({ nodes: selectedNodes, edges: [] }, { unselectAll: true, highlightEdges: true });
+    showDetails();
+  }
+
+  function focusNode(id) {
+    network.focus(id, { scale: Math.max(network.getScale(), 1), animation: { duration: 400 } });
+    select([id]);
+  }
+
+  function field(label, input) { return el("div", { class: "field" }, el("label", { text: label }), input); }
+
+  function showDetails() {
+    const box = $("details");
+    box.replaceChildren();
+    if (selectedEdge && edges.has(selectedEdge)) return box.append(edgeDetails(edges.get(selectedEdge)));
+    if (selectedNodes.length > 1) return box.append(multiDetails());
+    if (selectedNodes.length === 1 && nodes.has(selectedNodes[0])) return box.append(nodeDetails(nodes.get(selectedNodes[0])));
+    box.append(overview());
+  }
+
+  function overview() {
+    const frag = document.createDocumentFragment();
+    frag.append(el("h3", { text: "Обзор" }));
+    frag.append(el("div", { class: "stat" }, el("span", { text: "Узлов" }), el("b", { text: nodes.size })));
+    frag.append(el("div", { class: "stat" }, el("span", { text: "Связей" }), el("b", { text: edges.size })));
+    const top = [...nodes.values()].map((n) => [n, degree(n.id)]).sort((a, b) => b[1] - a[1]).slice(0, 8).filter((x) => x[1] > 0);
+    if (top.length) {
+      frag.append(el("h3", { text: "Самые связанные", style: "margin-top:14px" }));
+      const list = el("div", { class: "links" });
+      for (const [n, d] of top) list.append(el("div", { class: "link" }, iconImg(n.type), el("span", { class: "who", text: n.value + "  ·  " + d, onclick: () => focusNode(n.id) })));
+      frag.append(list);
+    }
+    frag.append(el("h3", { text: "Подсказки", style: "margin-top:14px" }));
+    frag.append(el("div", { class: "help", html: null },
+      VIEWER ? [el("div", { text: "Клик по узлу — подробности. Колесо мыши — масштаб, перетаскивание — перемещение." }),
+        el("div", { text: "Слева можно скрыть ненужные типы. Поиск — вверху справа." })]
+        : [el("div", {}, "Клик — выбрать, ", el("kbd", { text: "Ctrl" }), "+клик — несколько узлов."),
+          el("div", {}, "Двойной клик по пустому месту — новый узел."),
+          el("div", {}, el("kbd", { text: "Del" }), " — удалить, ", el("kbd", { text: "Ctrl+Z" }), " — отменить, ", el("kbd", { text: "Ctrl+S" }), " — сохранить."),
+          el("div", { text: "Выбрали узел и вводите данные слева — они привяжутся к нему." }),
+          el("div", { text: "Чтобы отдать граф другим — «Выгрузить → HTML-файл»." })]));
+    return frag;
+  }
+
+  function linksOf(id) {
+    return [...edges.values()].filter((e) => e.from === id || e.to === id);
+  }
+
+  function nodeDetails(n) {
+    const frag = document.createDocumentFragment();
+    const ext = /^https?:\/\//i.test(n.value) ? el("a", { class: "ext", href: n.value, target: "_blank", rel: "noopener noreferrer", text: "открыть ссылку ↗" }) : null;
+    frag.append(el("div", { class: "d-head" }, iconImg(n.type, true), el("div", {}, el("div", { class: "tl", text: typeLabel(n.type) }), el("div", { class: "vl", text: n.value }), ext)));
+
+    if (!VIEWER) {
+      const typeSel = el("select", { onchange: (e) => { snapshot(); changeNode(n.id, { type: e.target.value }); showDetails(); } });
+      for (const [k, m] of Object.entries(TYPES)) typeSel.append(el("option", { value: k, text: m.label, selected: k === n.type }));
+      frag.append(field("Тип", typeSel));
+      const val = el("input", { type: "text", value: n.value });
+      val.addEventListener("change", () => { snapshot(); changeNode(n.id, { value: val.value.trim() || n.value }); showDetails(); });
+      frag.append(field("Значение", val));
+    }
+
+    // properties
+    const props = el("div", { class: "props" });
+    const entries = Object.entries(n.props || {});
+    if (VIEWER) {
+      for (const [k, v] of entries) props.append(el("div", { class: "prop-ro" }, el("span", { class: "k", text: k }), el("span", { class: "v", text: v })));
+      if (!entries.length) props.append(el("div", { class: "hint", text: "нет" }));
+    } else {
+      const commit = () => {
+        const out = {};
+        for (const row of props.querySelectorAll(".prop")) {
+          const [k, v] = row.querySelectorAll("input");
+          if (k.value.trim()) out[k.value.trim()] = v.value;
+        }
+        snapshot(); changeNode(n.id, { props: out });
+      };
+      const addRow = (k, v) => props.append(el("div", { class: "prop" },
+        el("input", { type: "text", value: k, placeholder: "свойство", onchange: commit }),
+        el("input", { type: "text", value: v, placeholder: "значение", onchange: commit }),
+        el("button", { class: "small danger", title: "Удалить свойство", text: "×", onclick: (e) => { e.target.parentElement.remove(); commit(); } })));
+      for (const [k, v] of entries) addRow(k, v);
+      frag.append(el("h3", { text: "Свойства" }), props, el("button", { class: "small", text: "+ свойство", style: "margin:6px 0 12px", onclick: () => addRow("", "") }));
+    }
+    if (VIEWER) frag.append(el("h3", { text: "Свойства" }), props);
+
+    // notes
+    if (VIEWER) {
+      if (n.notes) frag.append(el("h3", { text: "Заметки", style: "margin-top:12px" }), el("div", { class: "notes-ro", text: n.notes }));
+    } else {
+      const notes = el("textarea", { rows: 3, placeholder: "Заметки…" });
+      notes.value = n.notes || "";
+      notes.addEventListener("change", () => { snapshot(); changeNode(n.id, { notes: notes.value }); });
+      frag.append(field("Заметки", notes));
+    }
+
+    // links
+    const ls = linksOf(n.id);
+    frag.append(el("h3", { text: "Связи (" + ls.length + ")", style: "margin-top:12px" }));
+    const list = el("div", { class: "links" });
+    for (const e of ls.sort((a, b) => (nodes.get(a.from === n.id ? a.to : a.from)?.type || "").localeCompare(nodes.get(b.from === n.id ? b.to : b.from)?.type || ""))) {
+      const other = nodes.get(e.from === n.id ? e.to : e.from);
+      if (!other) continue;
+      const lab = VIEWER ? (e.label ? el("div", { class: "lab-ro", text: e.label }) : null)
+        : el("div", { class: "lab" },
+          el("input", { type: "text", value: e.label, placeholder: "подпись связи", onchange: (ev) => { snapshot(); e.label = ev.target.value.trim(); edgesDS.update(visEdge(e)); changed(); } }),
+          el("button", { class: "small danger", title: "Удалить связь", text: "×", onclick: () => { snapshot(); deleteEdge(e.id); changed(); showDetails(); } }));
+      list.append(el("div", { class: "link" }, iconImg(other.type), el("span", { class: "who", title: other.value, text: other.value, onclick: () => focusNode(other.id) }), lab));
+    }
+    frag.append(list);
+
+    if (!VIEWER) {
+      frag.append(el("div", { class: "btns" },
+        el("button", { text: "Связать с…", onclick: () => startLink(n.id) }),
+        el("button", { text: "Показать", onclick: () => network.focus(n.id, { scale: 1.2, animation: true }) }),
+        el("button", { class: "danger", text: "Удалить узел", onclick: () => { snapshot(); deleteNodes([n.id]); changed(); select([]); } })));
+    }
+    return frag;
+  }
+
+  function multiDetails() {
+    const frag = document.createDocumentFragment();
+    frag.append(el("h3", { text: "Выбрано узлов: " + selectedNodes.length }));
+    const list = el("div", { class: "links" });
+    for (const id of selectedNodes) { const n = nodes.get(id); list.append(el("div", { class: "link" }, iconImg(n.type), el("span", { class: "who", text: n.value, onclick: () => focusNode(id) }))); }
+    frag.append(list);
+    if (!VIEWER) {
+      frag.append(el("div", { class: "btns" },
+        el("button", { text: "Объединить в первый", title: "Слить выбранные узлы в один (дубликаты)", onclick: () => {
+          snapshot(); const [keep, ...rest] = selectedNodes; for (const d of rest) mergeInto(keep, d); changed(); select([keep]); toast("Объединено");
+        } }),
+        el("button", { text: "Связать между собой", onclick: () => { snapshot(); const [a, ...rest] = selectedNodes; for (const b of rest) addEdge(a, b, ""); changed(); showDetails(); } }),
+        el("button", { class: "danger", text: "Удалить", onclick: () => { snapshot(); deleteNodes(selectedNodes); changed(); select([]); } })));
+    }
+    return frag;
+  }
+
+  function edgeDetails(e) {
+    const frag = document.createDocumentFragment();
+    const a = nodes.get(e.from), b = nodes.get(e.to);
+    frag.append(el("h3", { text: "Связь" }));
+    const list = el("div", { class: "links" });
+    for (const n of [a, b]) list.append(el("div", { class: "link" }, iconImg(n.type), el("span", { class: "who", text: n.value, onclick: () => focusNode(n.id) })));
+    frag.append(list);
+    if (VIEWER) {
+      if (e.label) frag.append(el("div", { class: "field", style: "margin-top:10px" }, el("label", { text: "Подпись" }), el("div", { text: e.label })));
+    } else {
+      const inp = el("input", { type: "text", value: e.label, placeholder: "например: брат, работает в, телефон из базы…" });
+      inp.addEventListener("change", () => { snapshot(); e.label = inp.value.trim(); edgesDS.update(visEdge(e)); changed(); });
+      frag.append(el("div", { style: "margin-top:10px" }, field("Подпись связи", inp)));
+      frag.append(el("div", { class: "btns" }, el("button", { class: "danger", text: "Удалить связь", onclick: () => { snapshot(); deleteEdge(e.id); changed(); select([]); } })));
+    }
+    return frag;
+  }
+
+  // ------------------------------------------------------------------ linking mode
+  function startLink(id) { linkFrom = id; $("linkbar").classList.remove("hidden"); }
+  function stopLink() { linkFrom = null; $("linkbar").classList.add("hidden"); }
+  async function finishLink(to) {
+    const from = linkFrom; stopLink();
+    if (!from || from === to) return;
+    const label = await promptBox("Подпись связи", "", "например: брат, коллега, владелец (можно пусто)");
+    if (label === null) return;
+    snapshot(); addEdge(from, to, label); changed(); select([from]);
+  }
+
+  // ------------------------------------------------------------------ legend & search
+  function updateLegend() {
+    const box = $("legend");
+    const counts = {};
+    for (const n of nodes.values()) counts[n.type] = (counts[n.type] || 0) + 1;
+    box.replaceChildren();
+    const keys = Object.keys(TYPES).filter((k) => counts[k]);
+    if (!keys.length) return box.append(el("div", { class: "empty-l", text: "пока пусто" }));
+    for (const k of keys) {
+      const cb = el("input", { type: "checkbox", checked: !hiddenTypes.has(k), onchange: (e) => {
+        if (e.target.checked) hiddenTypes.delete(k); else hiddenTypes.add(k);
+        nodesDS.update([...nodes.values()].filter((n) => n.type === k).map((n) => ({ id: n.id, hidden: !e.target.checked })));
+      } });
+      box.append(el("label", {}, cb, iconImg(k), el("span", { text: TYPES[k].label }), el("span", { class: "cnt", text: counts[k] })));
+    }
+  }
+
+  let searchHits = [], searchIdx = 0, lastQuery = "";
+  function runSearch(next) {
+    const q = $("search").value.trim().toLowerCase();
+    if (!q) { searchHits = []; return; }
+    if (q !== lastQuery) {
+      lastQuery = q; searchIdx = 0;
+      searchHits = [...nodes.values()].filter((n) => n.value.toLowerCase().includes(q) ||
+        Object.values(n.props || {}).some((v) => String(v).toLowerCase().includes(q)) || (n.notes || "").toLowerCase().includes(q)).map((n) => n.id);
+    } else if (next) searchIdx = (searchIdx + 1) % Math.max(1, searchHits.length);
+    if (!searchHits.length) return setStatus("Ничего не найдено");
+    setStatus("Найдено: " + searchHits.length + (searchHits.length > 1 ? " (Enter — следующий)" : ""));
+    focusNode(searchHits[searchIdx]);
+  }
+
+  // ------------------------------------------------------------------ small UI helpers
+  function toast(msg, err) {
+    const t = el("div", { class: "toast" + (err ? " err" : ""), text: msg });
+    $("toasts").append(t);
+    setTimeout(() => t.remove(), err ? 7000 : 4000);
+  }
+  function setStatus(s) { $("status-msg").textContent = s || ""; }
+  function updateCounts() { $("status-counts").textContent = "Узлов: " + nodes.size + " · Связей: " + edges.size + (Backend.mode === "viewer" ? " · режим просмотра" : ""); }
+
+  function modal(title, body, okText) {
+    return new Promise((res) => {
+      $("modal-title").textContent = title;
+      $("modal-body").replaceChildren(body);
+      $("modal-ok").textContent = okText || "OK";
+      $("modal").classList.remove("hidden");
+      const done = (v) => { $("modal").classList.add("hidden"); $("modal-ok").onclick = $("modal-cancel").onclick = null; document.removeEventListener("keydown", onKey, true); res(v); };
+      const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(false); } if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") { e.preventDefault(); done(true); } };
+      document.addEventListener("keydown", onKey, true);
+      $("modal-ok").onclick = () => done(true);
+      $("modal-cancel").onclick = () => done(false);
+      const f = body.querySelector && body.querySelector("input,select");
+      if (f) setTimeout(() => f.focus(), 30);
+    });
+  }
+  async function promptBox(title, value, placeholder) {
+    const inp = el("input", { type: "text", value: value || "", placeholder: placeholder || "" });
+    return (await modal(title, inp)) ? inp.value.trim() : null;
+  }
+  async function confirmBox(text) { return await modal("Подтверждение", el("div", { text, style: "margin-bottom:12px" })); }
+
+  async function newEntityAt(pos) {
+    const wrap = el("div");
+    const inp = el("input", { type: "text", placeholder: "значение: телефон, email, ФИО, ссылка…" });
+    const sel = el("select", {}, el("option", { value: "", text: "Тип: определить автоматически" }));
+    for (const [k, m] of Object.entries(TYPES)) sel.append(el("option", { value: k, text: m.label }));
+    wrap.append(inp, sel);
+    if (!(await modal("Новый узел", wrap, "Добавить")) || !inp.value.trim()) return;
+    const [d] = await Backend.call("detect_lines", inp.value.trim());
+    const type = sel.value || d.type;
+    snapshot();
+    const id = addNode({ id: sel.value ? type + ":" + d.value.toLowerCase() : d.id, type, value: d.value, props: d.kind ? { "Вид": d.kind } : {} }, pos);
+    changed(); select([id]);
+  }
+
+  // ------------------------------------------------------------------ init
+  function initNetwork() {
+    nodesDS = new vis.DataSet();
+    edgesDS = new vis.DataSet();
+    network = new vis.Network($("net"), { nodes: nodesDS, edges: edgesDS }, {
+      autoResize: true,
+      nodes: {
+        shape: "image", size: 18,
+        font: { color: "#dfe3ea", size: 12, face: "Segoe UI, system-ui, sans-serif", strokeWidth: 3, strokeColor: "#15181e" },
+        shapeProperties: { useBorderWithImage: false, interpolation: true },
+        chosen: { node: (values) => { values.size *= 1.2; } , label: (values) => { values.color = "#ffffff"; values.mod = "bold"; } },
+      },
+      edges: {
+        color: { color: "#4a5466", highlight: "#5b93ff", hover: "#7a879c" }, width: 1.2, selectionWidth: 1.5,
+        font: { color: "#9aa3b2", size: 10, strokeWidth: 3, strokeColor: "#15181e", align: "middle" },
+        smooth: { enabled: true, type: "continuous", roundness: 0.3 },
+        arrows: { to: { enabled: false } },
+      },
+      physics: PHYSICS,
+      interaction: { hover: true, multiselect: true, tooltipDelay: 250, navigationButtons: false, keyboard: false },
+    });
+    network.on("stabilizationIterationsDone", () => { network.setOptions({ physics: { enabled: false } }); network.fit({ animation: { duration: 300 } }); changed(); });
+    network.on("dragEnd", (p) => { if (p.nodes.length) changed(); });
+    network.on("click", (p) => {
+      if (linkFrom) { if (p.nodes.length) finishLink(p.nodes[0]); else stopLink(); return; }
+      if (p.nodes.length) { selectedNodes = network.getSelectedNodes(); selectedEdge = null; }
+      else if (p.edges.length) { selectedNodes = []; selectedEdge = p.edges[0]; }
+      else { selectedNodes = []; selectedEdge = null; }
+      showDetails();
+    });
+    network.on("doubleClick", (p) => {
+      if (VIEWER) return;
+      if (!p.nodes.length && !p.edges.length) newEntityAt(p.pointer.canvas);
+    });
+  }
+
+  function initUI() {
+    if (VIEWER) document.body.classList.add("viewer");
+    const typeSel = $("quick-type");
+    for (const [k, m] of Object.entries(TYPES)) typeSel.append(el("option", { value: k, text: m.label }));
+
+    $("quick").addEventListener("input", () => { clearTimeout(previewTimer); previewTimer = setTimeout(updatePreview, 250); });
+    $("quick").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); quickAdd(); } });
+    typeSel.addEventListener("change", updatePreview);
+    $("btn-add").onclick = quickAdd;
+
+    $("btn-import").onclick = $("btn-import2").onclick = () => $("file-import").click();
+    $("file-import").onchange = (e) => { importFiles([...e.target.files]); e.target.value = ""; };
+    $("btn-open").onclick = () => $("file-open").click();
+    $("file-open").onchange = (e) => { importFiles([...e.target.files]); e.target.value = ""; };
+    $("btn-new").onclick = async () => {
+      if (nodes.size && !(await confirmBox("Начать новый граф? Несохранённые изменения пропадут (их можно вернуть через Ctrl+Z)."))) return;
+      snapshot(); const keep = undoStack.slice(); loadProject({ nodes: [], edges: [], title: "Новый граф" }); undoStack.push(...keep);
+    };
+    $("btn-save").onclick = () => doExport("project");
+    $("btn-export").onclick = (e) => { e.stopPropagation(); $("export-menu").classList.toggle("open"); };
+    document.addEventListener("click", () => $("export-menu").classList.remove("open"));
+    for (const b of $("export-menu").querySelectorAll("button")) b.onclick = () => doExport(b.dataset.fmt);
+    $("btn-png-viewer").onclick = () => saveOutput(pngOutput());
+    $("btn-layout").onclick = relayout;
+    $("btn-hier").onclick = hierLayout;
+    $("btn-fit").onclick = () => network.fit({ animation: { duration: 300 } });
+    $("btn-undo").onclick = undo;
+    $("btn-link-cancel").onclick = stopLink;
+    $("title").addEventListener("change", () => changed());
+    $("search").addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(true); });
+    $("search").addEventListener("input", () => { lastQuery = ""; if ($("search").value.trim().length >= 2) runSearch(false); else setStatus(""); });
+
+    // drag & drop files
+    const center = $("center");
+    let dragDepth = 0;
+    center.addEventListener("dragenter", (e) => { if (VIEWER) return; e.preventDefault(); dragDepth++; $("drop").classList.remove("hidden"); });
+    center.addEventListener("dragover", (e) => { if (!VIEWER) e.preventDefault(); });
+    center.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("drop").classList.add("hidden"); } });
+    center.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; $("drop").classList.add("hidden"); importFiles([...e.dataTransfer.files]); });
+
+    document.addEventListener("keydown", (e) => {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if (e.key === "Escape") { stopLink(); $("export-menu").classList.remove("open"); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); }
+      if (VIEWER) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); doExport("project"); }
+      if (typing) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedNodes.length) { snapshot(); deleteNodes(selectedNodes); changed(); select([]); }
+        else if (selectedEdge) { snapshot(); deleteEdge(selectedEdge); changed(); select([]); }
+      }
+    });
+  }
+
+  async function main() {
+    await Backend.init();
+    if (VIEWER) TYPES = window.PPD_TYPES || {};
+    else {
+      try { TYPES = await Backend.call("get_types"); }
+      catch (e) { TYPES = {}; toast(e.message, true); }
+    }
+    initNetwork();
+    initUI();
+    if (VIEWER && window.PPD_DATA) {
+      loadProject(window.PPD_DATA);
+      document.title = (window.PPD_DATA.title || "Граф") + " — PPD Graph";
+    } else {
+      let restored = false;
+      try {
+        const saved = JSON.parse(localStorage.getItem("ppdgraph.autosave") || "null");
+        if (saved && saved.nodes && saved.nodes.length) { loadProject(saved); restored = true; toast("Восстановлен прошлый граф (автосохранение)"); }
+      } catch (e) { /* ignore */ }
+      if (!restored) changed(true);
+    }
+    showDetails();
+    updateCounts();
+  }
+
+  // expose a tiny hook for automated tests
+  window.PPDGraph = { get nodes() { return nodes; }, get edges() { return edges; }, serialize, select, importFiles };
+  main();
+})();

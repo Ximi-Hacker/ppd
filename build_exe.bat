@@ -1,0 +1,11 @@
+@echo off
+rem Builds dist\PPDGraph\PPDGraph.exe (Windows). Requires Python 3.10+.
+cd /d "%~dp0"
+if not exist .venv (
+  py -3 -m venv .venv || python -m venv .venv
+)
+.venv\Scripts\python -m pip install -r requirements.txt pyinstaller
+.venv\Scripts\pyinstaller --noconfirm --windowed --name PPDGraph --add-data "ppdgraph\web;ppdgraph\web" main.py
+echo.
+echo Done: dist\PPDGraph\PPDGraph.exe
+pause
