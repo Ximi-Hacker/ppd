@@ -2,21 +2,53 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PPD Graph">
 <title>PPD Graph</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="brand/icon-180.png">
+<link rel="icon" href="brand/icon-192.png">
+<style>html,body{background:#0f1115}</style>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="splash" class="splash" aria-hidden="true">
+  <svg class="splash-net" viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet">
+    <g class="sn-lines">
+      <line x1="200" y1="200" x2="70" y2="90"/><line x1="200" y1="200" x2="335" y2="80"/>
+      <line x1="200" y1="200" x2="360" y2="230"/><line x1="200" y1="200" x2="300" y2="350"/>
+      <line x1="200" y1="200" x2="95" y2="335"/><line x1="200" y1="200" x2="35" y2="215"/>
+      <line x1="70" y1="90" x2="35" y2="215"/><line x1="335" y1="80" x2="360" y2="230"/>
+      <line x1="300" y1="350" x2="95" y2="335"/>
+    </g>
+    <g class="sn-nodes">
+      <circle cx="70" cy="90" r="7" style="--c:#2ecc71;--d:.15s"/><circle cx="335" cy="80" r="6" style="--c:#f1c40f;--d:.3s"/>
+      <circle cx="360" cy="230" r="8" style="--c:#e67e22;--d:.45s"/><circle cx="300" cy="350" r="6" style="--c:#e74c3c;--d:.6s"/>
+      <circle cx="95" cy="335" r="7" style="--c:#9b59b6;--d:.75s"/><circle cx="35" cy="215" r="5" style="--c:#1abc9c;--d:.9s"/>
+    </g>
+  </svg>
+  <div class="splash-center">
+    <div class="splash-photo"><img id="splash-img" src="brand/logo.png" alt=""></div>
+    <div class="splash-name" id="splash-name">PPD Graph</div>
+    <div class="splash-sub">граф связей</div>
+    <div class="splash-bar"><i></i></div>
+  </div>
+</div>
+
 <header class="toolbar">
-  <div class="brand"><span class="logo">◉</span> PPD Graph</div>
+  <div class="brand"><img class="brand-logo" src="brand/icon-192.png" alt=""><span class="brand-name">PPD Graph</span></div>
   <input id="title" class="title-input" type="text" value="Новый граф" spellcheck="false" aria-label="Название графа">
-  <div class="tb-group edit-only">
+  <div class="tb-group edit-only desk">
     <button id="btn-new" title="Новый граф">Новый</button>
     <button id="btn-open" title="Открыть проект (.ppdg)">Открыть</button>
     <button id="btn-save" title="Сохранить проект (Ctrl+S)">Сохранить</button>
     <button id="btn-import" class="accent" title="Импорт: отчёт Sherlock (TXT), JSON, PDF, CSV, Excel">Импорт данных</button>
   </div>
-  <div class="tb-group">
+  <div class="tb-group desk">
     <div class="dropdown">
       <button id="btn-export" class="edit-only">Выгрузить ▾</button>
       <button id="btn-png-viewer" class="viewer-only">Сохранить PNG</button>
@@ -29,22 +61,24 @@
       </div>
     </div>
   </div>
-  <div class="tb-group">
+  <div class="tb-group desk">
     <button id="btn-layout" title="Пересчитать раскладку">Раскладка</button>
     <button id="btn-hier" title="Иерархическая раскладка">Иерархия</button>
     <button id="btn-fit" title="Показать весь граф">Весь граф</button>
     <button id="btn-undo" class="edit-only" title="Отменить (Ctrl+Z)">↶</button>
   </div>
   <div class="search">
-    <input id="search" type="search" placeholder="Поиск по графу (Ctrl+F)" aria-label="Поиск">
+    <input id="search" type="search" placeholder="Поиск по графу" aria-label="Поиск" enterkeyhint="search">
   </div>
+  <button id="btn-menu" class="mob icon-btn" aria-label="Меню">⋯</button>
 </header>
 
 <main class="layout">
-  <aside class="left">
+  <aside class="left" id="sheet-left">
+    <div class="sheet-head mob"><b>Данные</b><button class="icon-btn sheet-close" aria-label="Закрыть">✕</button></div>
     <section class="panel edit-only">
       <h3>Добавить данные</h3>
-      <textarea id="quick" rows="5" spellcheck="false" placeholder="По одному на строку, тип определится сам:
+      <textarea id="quick" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="По одному на строку, тип определится сам:
 +380 67 123 45 67
 ivan@mail.com
 мать: Петрова Мария Ивановна
@@ -55,7 +89,7 @@ https://instagram.com/ivan"></textarea>
         <select id="quick-type" aria-label="Тип"><option value="">Тип: авто</option></select>
         <button id="btn-add" class="accent">Добавить</button>
       </div>
-      <p class="hint" id="quick-hint">Новые узлы будут связаны между собой (первая строка — центр).</p>
+      <p class="hint" id="quick-hint">Если выбран узел — новые данные привяжутся к нему.</p>
     </section>
     <section class="panel">
       <h3>Типы на графе</h3>
@@ -63,8 +97,9 @@ https://instagram.com/ivan"></textarea>
     </section>
     <section class="panel edit-only">
       <h3>Импорт</h3>
+      <button id="btn-import3" class="accent wide">Выбрать файлы…</button>
       <label class="check"><input type="checkbox" id="attach-import"> привязывать к выбранному узлу</label>
-      <p class="hint">Перетащите файлы прямо на граф. Отчёт Sherlock лучше брать в TXT — из него видно больше всего.</p>
+      <p class="hint">TXT, JSON, PDF, CSV, Excel. На компьютере файлы можно просто перетащить на граф. Отчёт Sherlock лучше брать в TXT — из него видно больше всего.</p>
     </section>
   </aside>
 
@@ -73,16 +108,52 @@ https://instagram.com/ivan"></textarea>
     <div id="empty" class="empty">
       <div class="empty-box">
         <h2>Граф пуст</h2>
-        <p>Перетащите сюда отчёт Sherlock (TXT / JSON / PDF), CSV или Excel —<br>или введите данные слева.</p>
+        <p>Загрузите отчёт Sherlock (TXT / JSON / PDF), CSV или Excel —<br>или добавьте данные вручную.</p>
         <button id="btn-import2" class="accent edit-only">Импорт данных</button>
       </div>
     </div>
-    <div id="linkbar" class="linkbar hidden">Кликните узел, с которым связать. <button id="btn-link-cancel">Отмена (Esc)</button></div>
+    <div id="linkbar" class="linkbar hidden">Выберите узел, с которым связать. <button id="btn-link-cancel">Отмена</button></div>
     <div id="drop" class="drop hidden"><div>Отпустите файлы для импорта</div></div>
   </section>
 
-  <aside class="right" id="details"></aside>
+  <aside class="right" id="sheet-right">
+    <div class="sheet-head mob"><b>Узел</b><button class="icon-btn sheet-close" aria-label="Закрыть">✕</button></div>
+    <div id="details"></div>
+  </aside>
 </main>
+
+<nav class="tabbar mob">
+  <button data-sheet="left"><span>＋</span>Данные</button>
+  <button id="tab-import" class="edit-only"><span>⇪</span>Импорт</button>
+  <button data-sheet="right"><span>◉</span>Узел</button>
+  <button id="tab-fit"><span>⤢</span>Весь граф</button>
+</nav>
+
+<div id="menu-sheet" class="menu-sheet hidden">
+  <div class="menu-sheet-box">
+    <div class="sheet-head"><b>Меню</b><button class="icon-btn" id="menu-close" aria-label="Закрыть">✕</button></div>
+    <div class="menu-grid edit-only">
+      <button data-act="new">Новый граф</button>
+      <button data-act="open">Открыть проект</button>
+      <button data-act="save">Сохранить проект</button>
+      <button data-act="undo">Отменить</button>
+      <button data-act="add-node">Новый узел</button>
+    </div>
+    <h3>Выгрузить</h3>
+    <div class="menu-grid">
+      <button data-fmt="html" class="edit-only"><b>HTML-файл</b><small>отправить другим</small></button>
+      <button data-fmt="mtgx" class="edit-only"><b>Maltego</b><small>.mtgx</small></button>
+      <button data-fmt="maltego_csv" class="edit-only"><b>CSV Maltego</b><small>таблица</small></button>
+      <button data-fmt="graphml" class="edit-only"><b>GraphML</b><small>Gephi, yEd</small></button>
+      <button data-fmt="png"><b>Картинка</b><small>PNG</small></button>
+    </div>
+    <h3>Вид</h3>
+    <div class="menu-grid">
+      <button data-act="layout">Раскладка</button>
+      <button data-act="hier">Иерархия</button>
+    </div>
+  </div>
+</div>
 
 <footer class="status">
   <span id="status-counts"></span>
@@ -100,12 +171,13 @@ https://instagram.com/ivan"></textarea>
   </div>
 </div>
 <div id="toasts" class="toasts"></div>
-<input type="file" id="file-import" multiple hidden accept=".txt,.json,.pdf,.csv,.tsv,.xlsx,.ppdg">
-<input type="file" id="file-open" hidden accept=".ppdg,.json">
+<input type="file" id="file-import" multiple hidden>
+<input type="file" id="file-open" hidden>
 
 <script src="vendor/vis-network.min.js"></script>
 <script src="icons.js"></script>
-<script src="mode.js"></script>
+<script src="core.js"></script>
+<!--PPD_DATA-->
 <script src="app.js"></script>
 </body>
 </html>

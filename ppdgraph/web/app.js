@@ -17,30 +17,39 @@
     return e;
   };
 
-  // ------------------------------------------------------------------ backend
-  const Backend = {
-    mode: "none",
-    async init() {
-      if (VIEWER) return (this.mode = "viewer");
-      if (window.PPD_HTTP_API) return (this.mode = "http");
-      if (window.pywebview && window.pywebview.api) return (this.mode = "desktop");
-      await new Promise((res) => {
-        const t = setTimeout(res, 6000);
-        window.addEventListener("pywebviewready", () => { clearTimeout(t); res(); }, { once: true });
-      });
-      this.mode = window.pywebview && window.pywebview.api ? "desktop" : "none";
-    },
-    async call(name, ...args) {
-      if (this.mode === "desktop") return await window.pywebview.api[name](...args);
-      if (this.mode === "http") {
-        const r = await fetch("/api/" + name, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ args }) });
-        const j = await r.json();
-        if (j.error) throw new Error(j.error);
-        return j.result;
-      }
-      throw new Error("Нет связи с программой (запустите main.py)");
-    },
-  };
+  // ------------------------------------------------------------------ platform
+  const Core = window.PPDCore;
+  const T0 = performance.now();
+  const isDesktop = () => !!(window.pywebview && window.pywebview.api);
+  const isMobile = () => window.matchMedia("(max-width: 820px)").matches;
+
+  let pdfReady = null;
+  function loadScript(src) {
+    return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("не удалось загрузить " + src)); document.head.append(s); });
+  }
+  async function pdfText(bytes) {
+    if (!pdfReady) pdfReady = loadScript("vendor/pdf.min.js").then(() => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js"; });
+    await pdfReady;
+    // isEvalSupported:false closes CVE-2024-4367 (malicious fonts) in pdf.js 3.x
+    const doc = await window.pdfjsLib.getDocument({ data: bytes, isEvalSupported: false, disableFontFace: true }).promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const tc = await (await doc.getPage(i)).getTextContent();
+      pages.push(tc.items.map((it) => it.str + (it.hasEOL ? "\n" : "")).join(""));
+    }
+    return pages.join("\n");
+  }
+
+  let assetsCache = null;
+  async function htmlAssets() {
+    if (assetsCache) return assetsCache;
+    const get = async (u) => { const r = await fetch(u, { cache: "no-cache" }); if (!r.ok) throw new Error(u + ": " + r.status); return r; };
+    const text = async (u) => (await get(u)).text();
+    const dataUri = async (u) => { const b = await (await get(u)).blob(); return await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); }); };
+    const [html, css, vis, icons, core, app, logo, icon] = await Promise.all([text("index.html"), text("style.css"), text("vendor/vis-network.min.js"),
+      text("icons.js"), text("core.js"), text("app.js"), dataUri("brand/logo.png"), dataUri("brand/icon-192.png")]);
+    return (assetsCache = { html, css, vis, icons, core, app, images: { "brand/logo.png": logo, "brand/icon-192.png": icon } });
+  }
 
   // ------------------------------------------------------------------ state
   let TYPES = {};
@@ -231,11 +240,11 @@
     for (const f of files) {
       try {
         setStatus("Импорт: " + f.name + "…");
-        const b64 = await fileToBase64(f);
-        const frag = await Backend.call("import_file", f.name, b64, attach);
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const frag = await Core.importBytes(f.name, bytes, attach, { pdfText });
         if (frag.project) {
           if (nodes.size && !(await confirmBox("Открыть проект «" + f.name + "»? Текущий граф будет заменён."))) continue;
-          loadProject({ nodes: frag.nodes, edges: frag.edges, title: f.name.replace(/\.(ppdg|json)$/i, "") });
+          loadProject({ nodes: frag.nodes, edges: frag.edges, title: frag.title || f.name.replace(/\.(ppdg|json)$/i, "") });
           toast("Проект открыт: " + f.name);
           continue;
         }
@@ -244,21 +253,12 @@
         if (nodes.size && $("title").value === "Новый граф" && frag.root && nodes.get(frag.root))
           $("title").value = short(nodes.get(frag.root).value.replace(/^Отчёт Sherlock:\s*/, "Sherlock "), 60);
         toast(f.name + ": " + frag.summary + (added.length ? " · новых узлов " + added.length : ""));
-        if (frag.root && nodes.has(frag.root)) select([frag.root]);
+        if (frag.root && nodes.has(frag.root)) select([frag.root], true);
       } catch (err) {
         console.error(err);
         toast("Ошибка импорта " + f.name + ": " + err.message, true);
       } finally { setStatus(""); }
     }
-  }
-
-  function fileToBase64(file) {
-    return new Promise((res, rej) => {
-      const r = new FileReader();
-      r.onload = () => res(String(r.result).split(",")[1] || "");
-      r.onerror = () => rej(r.error);
-      r.readAsDataURL(file);
-    });
   }
 
   // ------------------------------------------------------------------ quick add
@@ -270,7 +270,7 @@
     if (!text.trim()) return;
     try {
       const forced = $("quick-type").value;
-      const items = await Backend.call("detect_lines", text);
+      const items = Core.detectLines(text);
       for (const d of items) {
         const t = forced || d.type;
         box.append(el("div", { class: "chip" }, iconImg(t), el("span", { class: "t", text: typeLabel(t) + (d.relation ? " (" + d.relation + ")" : "") }),
@@ -282,8 +282,7 @@
   async function quickAdd() {
     const text = $("quick").value;
     if (!text.trim()) return;
-    let items;
-    try { items = await Backend.call("detect_lines", text); } catch (e) { return toast(e.message, true); }
+    const items = Core.detectLines(text);
     const forced = $("quick-type").value;
     snapshot();
     let anchor = selectedNodes.length === 1 ? selectedNodes[0] : null;
@@ -304,6 +303,7 @@
     $("quick-preview").replaceChildren();
     changed();
     toast("Добавлено: " + created.length);
+    closeSheets();
     if (!selectedNodes.length && anchor) select([anchor]);
     else showDetails();
     network.fit({ animation: { duration: 300 } });
@@ -334,34 +334,44 @@
   }
 
   // ------------------------------------------------------------------ saving
+  function toB64(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+
   async function saveOutput(out) {
-    if (Backend.mode === "desktop") {
-      const r = await Backend.call("save_file", out.filename, out.content ?? null, out.b64 ?? null);
+    if (isDesktop()) {
+      const r = await window.pywebview.api.save_file(out.filename, out.text ?? null, out.bytes ? toB64(out.bytes) : null);
       if (r && r.ok) toast("Сохранено: " + r.path);
       return;
     }
-    let blob;
-    if (out.b64 !== undefined) {
-      const bin = atob(out.b64), arr = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      blob = new Blob([arr], { type: out.mime || "application/octet-stream" });
-    } else blob = new Blob([out.content], { type: (out.mime || "text/plain") + ";charset=utf-8" });
+    const blob = new Blob([out.bytes ?? out.text], { type: out.bytes ? out.mime || "application/octet-stream" : (out.mime || "text/plain") + ";charset=utf-8" });
+    // iPhone / Android: system share sheet (Telegram, Files, AirDrop…)
+    if (isMobile() && navigator.canShare) {
+      const file = new File([blob], out.filename, { type: blob.type });
+      if (navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: out.filename }); return; }
+        catch (e) { if (e && e.name === "AbortError") return; }
+      }
+    }
     const a = el("a", { href: URL.createObjectURL(blob), download: out.filename });
     document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     toast("Файл: " + out.filename);
   }
 
   async function doExport(fmt) {
     $("export-menu").classList.remove("open");
+    closeMenu();
     if (!nodes.size) return toast("Граф пуст", true);
     try {
       if (fmt === "png") return await saveOutput(pngOutput());
       setStatus("Выгрузка…");
-      const out = await Backend.call("export", fmt, serialize());
+      const out = Core.exportGraph(fmt, serialize(), fmt === "html" ? await htmlAssets() : null);
       await saveOutput(out);
       if (fmt === "html") toast("HTML-файл можно отправить кому угодно: он открывается в любом браузере без программы.");
-    } catch (e) { toast("Ошибка выгрузки: " + e.message, true); } finally { setStatus(""); }
+    } catch (e) { console.error(e); toast("Ошибка выгрузки: " + e.message, true); } finally { setStatus(""); }
   }
 
   function pngOutput() {
@@ -371,8 +381,10 @@
     const ctx = c.getContext("2d");
     ctx.fillStyle = "#15181e"; ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(src, 0, 0);
-    const b64 = c.toDataURL("image/png").split(",")[1];
-    return { filename: ($("title").value.trim() || "graph") + ".png", mime: "image/png", b64 };
+    const bin = atob(c.toDataURL("image/png").split(",")[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return { filename: ($("title").value.trim() || "graph") + ".png", mime: "image/png", bytes };
   }
 
   // ------------------------------------------------------------------ autosave
@@ -421,11 +433,12 @@
   }
 
   // ------------------------------------------------------------------ selection & details
-  function select(ids) {
+  function select(ids, noSheet) {
     selectedNodes = ids.filter((id) => nodes.has(id));
     selectedEdge = null;
     network.setSelection({ nodes: selectedNodes, edges: [] }, { unselectAll: true, highlightEdges: true });
     showDetails();
+    if (!noSheet && selectedNodes.length && isMobile()) openSheet("right");
   }
 
   function focusNode(id) {
@@ -465,6 +478,7 @@
           el("div", {}, el("kbd", { text: "Del" }), " — удалить, ", el("kbd", { text: "Ctrl+Z" }), " — отменить, ", el("kbd", { text: "Ctrl+S" }), " — сохранить."),
           el("div", { text: "Выбрали узел и вводите данные слева — они привяжутся к нему." }),
           el("div", { text: "Чтобы отдать граф другим — «Выгрузить → HTML-файл»." })]));
+    if (isMobile()) frag.append(el("div", { class: "hint", style: "margin-top:10px", text: "Нажмите на узел, чтобы увидеть его данные. Двумя пальцами — масштаб." }));
     return frag;
   }
 
@@ -628,7 +642,7 @@
     setTimeout(() => t.remove(), err ? 7000 : 4000);
   }
   function setStatus(s) { $("status-msg").textContent = s || ""; }
-  function updateCounts() { $("status-counts").textContent = "Узлов: " + nodes.size + " · Связей: " + edges.size + (Backend.mode === "viewer" ? " · режим просмотра" : ""); }
+  function updateCounts() { $("status-counts").textContent = "Узлов: " + nodes.size + " · Связей: " + edges.size + (VIEWER ? " · режим просмотра" : ""); }
 
   function modal(title, body, okText) {
     return new Promise((res) => {
@@ -658,7 +672,7 @@
     for (const [k, m] of Object.entries(TYPES)) sel.append(el("option", { value: k, text: m.label }));
     wrap.append(inp, sel);
     if (!(await modal("Новый узел", wrap, "Добавить")) || !inp.value.trim()) return;
-    const [d] = await Backend.call("detect_lines", inp.value.trim());
+    const d = Core.detect(inp.value.trim());
     const type = sel.value || d.type;
     snapshot();
     const id = addNode({ id: sel.value ? type + ":" + d.value.toLowerCase() : d.id, type, value: d.value, props: d.kind ? { "Вид": d.kind } : {} }, pos);
@@ -694,6 +708,7 @@
       else if (p.edges.length) { selectedNodes = []; selectedEdge = p.edges[0]; }
       else { selectedNodes = []; selectedEdge = null; }
       showDetails();
+      if (isMobile()) { if (p.nodes.length || p.edges.length) openSheet("right"); else closeSheets(); }
     });
     network.on("doubleClick", (p) => {
       if (VIEWER) return;
@@ -711,14 +726,17 @@
     typeSel.addEventListener("change", updatePreview);
     $("btn-add").onclick = quickAdd;
 
-    $("btn-import").onclick = $("btn-import2").onclick = () => $("file-import").click();
+    $("btn-import").onclick = $("btn-import2").onclick = $("btn-import3").onclick = $("tab-import").onclick = () => { closeSheets(); $("file-import").click(); };
     $("file-import").onchange = (e) => { importFiles([...e.target.files]); e.target.value = ""; };
     $("btn-open").onclick = () => $("file-open").click();
     $("file-open").onchange = (e) => { importFiles([...e.target.files]); e.target.value = ""; };
-    $("btn-new").onclick = async () => {
+    $("btn-new").onclick = newGraph;
+    initMobile();
+    async function newGraph() {
       if (nodes.size && !(await confirmBox("Начать новый граф? Несохранённые изменения пропадут (их можно вернуть через Ctrl+Z)."))) return;
       snapshot(); const keep = undoStack.slice(); loadProject({ nodes: [], edges: [], title: "Новый граф" }); undoStack.push(...keep);
-    };
+    }
+    window.__ppdNewGraph = newGraph;
     $("btn-save").onclick = () => doExport("project");
     $("btn-export").onclick = (e) => { e.stopPropagation(); $("export-menu").classList.toggle("open"); };
     document.addEventListener("click", () => $("export-menu").classList.remove("open"));
@@ -743,7 +761,7 @@
 
     document.addEventListener("keydown", (e) => {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
-      if (e.key === "Escape") { stopLink(); $("export-menu").classList.remove("open"); }
+      if (e.key === "Escape") { stopLink(); $("export-menu").classList.remove("open"); closeMenu(); closeSheets(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); }
       if (VIEWER) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); doExport("project"); }
@@ -756,18 +774,67 @@
     });
   }
 
-  async function main() {
-    await Backend.init();
-    if (VIEWER) TYPES = window.PPD_TYPES || {};
-    else {
-      try { TYPES = await Backend.call("get_types"); }
-      catch (e) { TYPES = {}; toast(e.message, true); }
+  // ------------------------------------------------------------------ mobile sheets & menu
+  function openSheet(which) {
+    document.body.classList.remove("sheet-left", "sheet-right");
+    document.body.classList.add("sheet-" + which);
+    for (const b of document.querySelectorAll(".tabbar [data-sheet]")) b.classList.toggle("on", b.dataset.sheet === which);
+    // keep the selected node visible above the sheet
+    if (which === "right" && selectedNodes.length === 1 && network) {
+      const h = $("center").clientHeight;
+      network.focus(selectedNodes[0], { scale: Math.max(network.getScale(), 0.9), offset: { x: 0, y: -h * 0.3 }, animation: { duration: 350 } });
     }
+  }
+  function closeSheets() {
+    document.body.classList.remove("sheet-left", "sheet-right");
+    for (const b of document.querySelectorAll(".tabbar [data-sheet]")) b.classList.remove("on");
+  }
+  function closeMenu() { $("menu-sheet").classList.add("hidden"); }
+  function initMobile() {
+    for (const b of document.querySelectorAll(".tabbar [data-sheet]")) {
+      b.onclick = () => (document.body.classList.contains("sheet-" + b.dataset.sheet) ? closeSheets() : openSheet(b.dataset.sheet));
+    }
+    for (const b of document.querySelectorAll(".sheet-close")) b.onclick = closeSheets;
+    $("tab-fit").onclick = () => { closeSheets(); network.fit({ animation: { duration: 300 } }); };
+    $("btn-menu").onclick = () => { closeSheets(); $("menu-sheet").classList.remove("hidden"); };
+    $("menu-close").onclick = closeMenu;
+    $("menu-sheet").addEventListener("click", (e) => { if (e.target === $("menu-sheet")) closeMenu(); });
+    const acts = {
+      new: () => window.__ppdNewGraph(), open: () => $("file-open").click(), save: () => doExport("project"), undo,
+      "add-node": () => { const v = network.getViewPosition(); newEntityAt(v); }, layout: relayout, hier: hierLayout,
+    };
+    for (const b of $("menu-sheet").querySelectorAll("[data-act]")) b.onclick = () => { closeMenu(); acts[b.dataset.act](); };
+    for (const b of $("menu-sheet").querySelectorAll("[data-fmt]")) b.onclick = () => (b.dataset.fmt === "png" && VIEWER ? (closeMenu(), saveOutput(pngOutput())) : doExport(b.dataset.fmt));
+    // swipe a sheet down to close it
+    for (const sheet of [$("sheet-left"), $("sheet-right")]) {
+      let y0 = null;
+      sheet.addEventListener("touchstart", (e) => { y0 = sheet.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+      sheet.addEventListener("touchend", (e) => { if (y0 != null && e.changedTouches[0].clientY - y0 > 70) closeSheets(); y0 = null; }, { passive: true });
+    }
+    window.addEventListener("resize", () => { if (!isMobile()) closeSheets(); });
+    const setPh = () => { $("search").placeholder = isMobile() ? "Поиск" : "Поиск по графу (Ctrl+F)"; };
+    setPh(); window.matchMedia("(max-width: 820px)").addEventListener("change", setPh);
+  }
+
+  function hideSplash() {
+    const sp = $("splash");
+    if (!sp) return;
+    const wait = Math.max(0, 1700 - (performance.now() - T0));
+    setTimeout(() => { sp.classList.add("gone"); setTimeout(() => sp.remove(), 700); }, wait);
+  }
+
+  function registerServiceWorker() {
+    if (VIEWER || !("serviceWorker" in navigator) || !/^https?:$/.test(location.protocol) || isDesktop()) return;
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+
+  async function main() {
+    TYPES = Core.ENTITY_TYPES;
     initNetwork();
     initUI();
     if (VIEWER && window.PPD_DATA) {
       loadProject(window.PPD_DATA);
-      document.title = (window.PPD_DATA.title || "Граф") + " — PPD Graph";
+      document.title = (window.PPD_DATA.title || "Граф");
     } else {
       let restored = false;
       try {
@@ -778,9 +845,11 @@
     }
     showDetails();
     updateCounts();
+    hideSplash();
+    registerServiceWorker();
   }
 
   // expose a tiny hook for automated tests
-  window.PPDGraph = { get nodes() { return nodes; }, get edges() { return edges; }, serialize, select, importFiles };
+  window.PPDGraph = { get nodes() { return nodes; }, get edges() { return edges; }, serialize, select, importFiles, doExport };
   main();
 })();
