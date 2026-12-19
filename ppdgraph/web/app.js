@@ -450,7 +450,7 @@
   }
 
   function focusNode(id) {
-    network.focus(id, { scale: Math.max(network.getScale(), 1), animation: { duration: 400 } });
+    network.focus(id, { scale: Math.max(network.getScale(), 1), animation: { duration: 400 }, locked: false });
     select([id]);
   }
 
@@ -560,7 +560,7 @@
     if (!VIEWER) {
       frag.append(el("div", { class: "btns" },
         el("button", { text: "Связать с…", onclick: () => startLink(n.id) }),
-        el("button", { text: "Показать", onclick: () => network.focus(n.id, { scale: 1.2, animation: true }) }),
+        el("button", { text: "Показать", onclick: () => network.focus(n.id, { scale: 1.2, animation: true, locked: false }) }),
         el("button", { class: "danger", text: "Удалить узел", onclick: () => { snapshot(); deleteNodes([n.id]); changed(); select([]); } })));
     }
     return frag;
@@ -711,6 +711,9 @@
       interaction: { hover: true, multiselect: true, tooltipDelay: 250, navigationButtons: false, keyboard: false },
     });
     network.on("stabilizationIterationsDone", () => { network.setOptions({ physics: { enabled: false } }); network.fit({ animation: { duration: 300 } }); changed(); });
+    // never keep the camera pinned to a focused node: panning/zooming must always be free
+    network.on("dragStart", () => network.releaseNode());
+    network.on("zoom", () => network.releaseNode());
     network.on("dragEnd", (p) => { if (p.nodes.length) changed(); });
     network.on("click", (p) => {
       if (linkFrom) { if (p.nodes.length) finishLink(p.nodes[0]); else stopLink(); return; }
@@ -792,7 +795,7 @@
     // keep the selected node visible above the sheet
     if (which === "right" && selectedNodes.length === 1 && network) {
       const h = $("center").clientHeight;
-      network.focus(selectedNodes[0], { scale: Math.max(network.getScale(), 0.9), offset: { x: 0, y: -h * 0.3 }, animation: { duration: 350 } });
+      network.focus(selectedNodes[0], { scale: Math.max(network.getScale(), 0.9), offset: { x: 0, y: -h * 0.3 }, animation: { duration: 350 }, locked: false });
     }
   }
   function closeSheets() {
@@ -903,6 +906,6 @@
   }
 
   // expose a tiny hook for automated tests
-  window.PPDGraph = { get nodes() { return nodes; }, get edges() { return edges; }, serialize, select, importFiles, doExport };
+  window.PPDGraph = { get nodes() { return nodes; }, get network() { return network; }, get edges() { return edges; }, serialize, select, importFiles, doExport };
   main();
 })();
