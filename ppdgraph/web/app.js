@@ -369,12 +369,56 @@
     toast("Файл: " + out.filename);
   }
 
+  // ------------------------------------------------------------------ share by link (web version only)
+  const canShareLink = () => !VIEWER && !isDesktop() && location.protocol === "https:";
+  async function shareLink() {
+    if (!canShareLink()) return toast("Ссылки работают в веб-версии GHOSTNET (на телефоне или в браузере).", true);
+    setStatus("Шифрую и загружаю…");
+    const { blob, key } = await Core.packShare(serialize());
+    let res;
+    try {
+      res = await fetch("/api/share", { method: "POST", body: blob, credentials: "same-origin", redirect: "manual",
+        headers: { "content-type": "application/octet-stream" } });
+    } catch (e) { throw new Error("нет связи с сервером. Проверьте интернет."); }
+    if (res.type === "opaqueredirect" || res.status === 401 || res.status === 403)
+      throw new Error("вход истёк. Закройте и снова откройте GHOSTNET, войдите по коду с почты.");
+    if (!res.ok) throw new Error("сервер ответил " + res.status);
+    const { id, days } = await res.json();
+    const link = location.origin + "/v/#" + id + "." + key;
+    const inp = el("input", { type: "text", value: link, readonly: "readonly", style: "font-size:12px" });
+    const copy = async () => {
+      try { await navigator.clipboard.writeText(link); toast("Ссылка скопирована"); }
+      catch (e) { inp.select(); document.execCommand && document.execCommand("copy"); toast("Ссылка скопирована"); }
+    };
+    const body = el("div", {},
+      el("p", { class: "hint", style: "margin:0 0 8px", text: `Граф зашифрован на этом устройстве. Ссылка работает ${days} дней; открыть её может любой, у кого она есть — без входа и без программы.` }),
+      inp,
+      el("div", { class: "row" },
+        navigator.share ? el("button", { class: "accent", text: "Отправить…", onclick: () => navigator.share({ title: (serialize().title || "Граф") + " — GHOSTNET", url: link }).catch(() => {}) }) : null,
+        el("button", { text: "Скопировать", onclick: copy })));
+    await modal("Ссылка на граф", body, "Готово");
+  }
+
+  async function loadShared() {
+    const m = /^#([A-Za-z0-9_-]{16,40})\.([A-Za-z0-9_-]{43})$/.exec(location.hash);
+    if (!m) throw new Error("в ссылке нет графа (её скопировали не полностью?)");
+    splashStep(70, "Downloading encrypted graph...");
+    const res = await fetch("/api/blob/" + m[1], { cache: "no-store" });
+    if (res.status === 404) throw new Error("ссылка устарела или удалена — попросите прислать новую");
+    if (!res.ok) throw new Error("сервер ответил " + res.status);
+    splashStep(80, "Decrypting...");
+    const g = await Core.unpackShare(await res.arrayBuffer(), m[2]);
+    loadProject(g);
+    document.title = (g.title || "Граф") + " — GHOSTNET";
+  }
+
   async function doExport(fmt) {
     $("export-menu").classList.remove("open");
     closeMenu();
     if (!nodes.size) return toast("Граф пуст", true);
     try {
       if (fmt === "png") return await saveOutput(pngOutput());
+      if (fmt === "link") return await shareLink();
       setStatus("Выгрузка…");
       const out = Core.exportGraph(fmt, serialize(), fmt === "html" ? await htmlAssets() : null);
       await saveOutput(out);
@@ -755,6 +799,7 @@
     document.addEventListener("click", () => $("export-menu").classList.remove("open"));
     for (const b of $("export-menu").querySelectorAll("button")) b.onclick = () => doExport(b.dataset.fmt);
     $("btn-png-viewer").onclick = () => saveOutput(pngOutput());
+    if (!canShareLink()) for (const b of document.querySelectorAll('[data-fmt="link"]')) b.remove();
     $("btn-layout").onclick = relayout;
     $("btn-hier").onclick = hierLayout;
     $("btn-fit").onclick = () => network.fit({ animation: { duration: 300 } });
@@ -890,6 +935,14 @@
     if (VIEWER && window.PPD_DATA) {
       loadProject(window.PPD_DATA);
       document.title = (window.PPD_DATA.title || "Граф");
+    } else if (VIEWER) {
+      try { await loadShared(); }
+      catch (e) {
+        console.error(e);
+        const box = document.querySelector("#empty .empty-box");
+        if (box) box.replaceChildren(el("h2", { text: "Не удалось открыть граф" }), el("p", { text: "Причина: " + e.message }));
+        changed(true);
+      }
     } else {
       let restored = false;
       try {

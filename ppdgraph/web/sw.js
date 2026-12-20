@@ -1,5 +1,5 @@
 /* Offline support: app files are cached; when online the newest version is always fetched first. */
-const CACHE = "ghostnet-v5";
+const CACHE = "ghostnet-v6";
 const SHELL = [
   "./", "index.html", "style.css", "app.js", "core.js", "icons.js", "manifest.webmanifest",
   "vendor/vis-network.min.js", "vendor/pdf.min.js", "vendor/pdf.worker.min.js",
@@ -18,7 +18,8 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/v/")) return;
   e.respondWith(
     fetch(req).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }

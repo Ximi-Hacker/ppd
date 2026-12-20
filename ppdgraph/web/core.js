@@ -1177,13 +1177,50 @@
     }
     // drop things the standalone viewer does not need (PWA, lazy libs)
     html = html.replace(/<link rel="(manifest|apple-touch-icon)[^>]*>\s*/g, "").replace(/<!--APP_ONLY-->[\s\S]*?<!--\/APP_ONLY-->/g, "");
-    const title = g.title || "Граф связей";
+    const title = (g && g.title) || "GHOSTNET";
     return html.replace(/<title>[^<]*<\/title>/, () => `<title>${xmlEsc(title)}</title>`);
   }
 
   function safeName(s) {
     const base = String(s || "graph").trim() || "graph";
     return Array.from(base).map((c) => (/[\p{L}\p{N} ._-]/u.test(c) ? c : "_")).join("").slice(0, 80);
+  }
+
+  // ------------------------------------------------------------------ share links
+  // A shared graph is compressed and encrypted on the device (AES-GCM, random 256-bit key).
+  // Only the ciphertext is uploaded; the key travels in the link's #fragment, which browsers never send to a server.
+  const SHARE_MAGIC = [71, 78, 49]; // "GN1"
+  const b64url = (u8) => { let s = ""; for (const b of u8) s += String.fromCharCode(b); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+  const unb64url = (s) => { const t = atob(s.replace(/-/g, "+").replace(/_/g, "/")); const u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
+  async function streamBytes(bytes, stream) {
+    const out = new Response(new Blob([bytes]).stream().pipeThrough(stream));
+    return new Uint8Array(await out.arrayBuffer());
+  }
+  async function packShare(g) {
+    const json = new TextEncoder().encode(JSON.stringify({ format: "ghostnet-share", version: 1, title: g.title, nodes: g.nodes, edges: g.edges }));
+    const packed = await streamBytes(json, new CompressionStream("deflate-raw"));
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, packed));
+    const blob = new Uint8Array(3 + 12 + ct.length);
+    blob.set(SHARE_MAGIC, 0); blob.set(iv, 3); blob.set(ct, 15);
+    return { blob, key: b64url(raw) };
+  }
+  async function unpackShare(blob, keyStr) {
+    blob = new Uint8Array(blob);
+    if (blob.length < 31 || SHARE_MAGIC.some((b, i) => blob[i] !== b)) throw new Error("ссылка повреждена");
+    let raw;
+    try { raw = unb64url(keyStr); } catch (e) { throw new Error("ссылка повреждена"); }
+    if (raw.length !== 32) throw new Error("ссылка повреждена");
+    const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+    let packed;
+    try { packed = await crypto.subtle.decrypt({ name: "AES-GCM", iv: blob.slice(3, 15) }, key, blob.slice(15)); }
+    catch (e) { throw new Error("неверный ключ в ссылке (ссылку скопировали не полностью?)"); }
+    const json = await streamBytes(new Uint8Array(packed), new DecompressionStream("deflate-raw"));
+    const g = JSON.parse(new TextDecoder().decode(json));
+    if (!g || !Array.isArray(g.nodes)) throw new Error("ссылка повреждена");
+    return { title: g.title, nodes: g.nodes, edges: g.edges || [] };
   }
 
   /** Returns {filename, mime, text} or {filename, mime, bytes}. */
@@ -1200,6 +1237,6 @@
   return {
     ENTITY_TYPES, detect, detectLines, detectPlain, coerce, makeId, normalizePhone, scanText, socialSite,
     importBytes, importText, importJson, importTable, parseCsv, rowsFromMatrix, repairPdfText, readXlsx,
-    exportGraph, exportHtml, exportGraphml, exportMaltegoCsv, exportMtgx, mtgxGraphml, zip, GraphBuilder,
+    exportGraph, exportHtml, packShare, unpackShare, exportGraphml, exportMaltegoCsv, exportMtgx, mtgxGraphml, zip, GraphBuilder,
   };
 });
