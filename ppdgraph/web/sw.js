@@ -1,5 +1,5 @@
 /* Offline support: app files are cached; when online the newest version is always fetched first. */
-const CACHE = "ghostnet-v7";
+const CACHE = "ghostnet-v8";
 const SHELL = [
   "./", "index.html", "style.css", "app.js", "core.js", "icons.js", "manifest.webmanifest",
   "vendor/vis-network.min.js", "vendor/pdf.min.js", "vendor/pdf.worker.min.js",

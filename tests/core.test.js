@@ -172,3 +172,18 @@ test("exports", async () => {
   assert.equal(proj.format, "ppdgraph");
   assert.equal((await C.importBytes("p.ppdg", enc(JSON.stringify(proj)))).project, true);
 });
+
+test("share links: encrypt/decrypt round trip, also without DecompressionStream (old iOS)", async () => {
+  const fr = await report();
+  const { blob, key } = await C.packShare({ title: "T", nodes: fr.nodes, edges: fr.edges });
+  assert.equal(key.length, 43);
+  const g = await C.unpackShare(blob, key);
+  assert.equal(g.nodes.length, fr.nodes.length);
+  const saved = globalThis.DecompressionStream;
+  try {
+    delete globalThis.DecompressionStream;
+    const g2 = await C.unpackShare(blob, key);
+    assert.equal(g2.edges.length, fr.edges.length);
+  } finally { globalThis.DecompressionStream = saved; }
+  await assert.rejects(C.unpackShare(blob, key.slice(0, -2) + "AA"));
+});
