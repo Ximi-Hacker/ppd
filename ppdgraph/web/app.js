@@ -441,6 +441,7 @@
   async function loadShared() {
     const m = /^#([A-Za-z0-9_-]{16,40})\.([A-Za-z0-9_-]{43})$/.exec(location.hash);
     if (!m) throw new Error("в ссылке нет графа (её скопировали не полностью?)");
+    if (!window.crypto || !crypto.subtle) throw new Error("этот браузер не умеет расшифровывать (нужен Safari/Chrome поновее)");
     splashStep(70, "Downloading encrypted graph...");
     const res = await fetch("/api/blob/" + m[1], { cache: "no-store" });
     if (res.status === 404) throw new Error("ссылка устарела или удалена — попросите прислать новую");
@@ -985,7 +986,10 @@
       catch (e) {
         console.error(e);
         const box = document.querySelector("#empty .empty-box");
-        if (box) box.replaceChildren(el("h2", { text: "Не удалось открыть граф" }), el("p", { text: "Причина: " + e.message }));
+        const ios = /OS (\d+)_(\d+)/.exec(navigator.userAgent);
+        const where = (ios ? "iOS " + ios[1] + "." + ios[2] : navigator.platform || "") + (/Telegram/i.test(navigator.userAgent) ? " · Telegram" : "");
+        if (box) box.replaceChildren(el("h2", { text: "Не удалось открыть граф" }), el("p", { text: "Причина: " + (e && e.message || e) }),
+          el("p", { class: "hint", text: "Устройство: " + where + ". Если не помогает — откройте ссылку в Safari или Chrome." }));
         changed(true);
       }
     } else {
