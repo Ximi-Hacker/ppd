@@ -857,6 +857,7 @@
   function startSplash() {
     const sp = $("splash");
     if (!sp) return;
+    sp.classList.add("ok");  // scripts run: never show the "could not start" hint
     sp.addEventListener("click", () => { splashSkip = true; });
     splashTimer = setInterval(splashTick, 50);
   }

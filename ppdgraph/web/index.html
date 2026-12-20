@@ -13,6 +13,7 @@
 <link rel="apple-touch-icon" href="brand/icon-180.png">
 <link rel="icon" href="brand/icon-192.png">
 <style>html,body{background:#05080c}</style>
+<script>window.addEventListener("error",function(){var h=document.getElementById("sp-help");if(h)h.className="sp-help now";});</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -40,6 +41,12 @@
   <div class="sp-load">
     <div class="sp-load-t"><span id="sp-step">Initializing modules...</span><b id="sp-pct">0%</b></div>
     <div class="sp-load-bar"><i id="sp-bar"></i></div>
+  </div>
+  <div class="sp-help" id="sp-help">
+    <b>Программа не запустилась</b>
+    Похоже, файл открыт в режиме предпросмотра (Telegram, «Файлы», почта) — там не работают скрипты, поэтому видна только заставка.
+    Откройте файл в браузере: на компьютере — двойным кликом (Chrome, Edge, Safari, Firefox); на телефоне — сначала сохраните файл,
+    затем откройте его через браузер или приложение, которое умеет открывать HTML.
   </div>
   <div class="sp-ver">v0.2 · OSINT GRAPH</div>
 </div>

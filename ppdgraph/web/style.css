@@ -224,6 +224,13 @@ button.wide { width: 100%; margin-bottom: 8px; }
   box-shadow: 0 0 10px var(--accent); transition: width .25s ease-out; }
 .sp-ver { position: absolute; left: 46px; bottom: 40px; font-family: var(--hud); font-size: 10px; letter-spacing: 2px; color: #4f6a74;
   animation: sp-fade .8s ease-out 1.2s both; }
+.sp-help { position: absolute; left: 50%; bottom: 110px; transform: translateX(-50%); width: min(560px, 88vw); z-index: 3;
+  padding: 14px 16px; border: 1px solid rgba(248,113,113,.5); border-radius: 8px; background: rgba(20,6,8,.88); color: #f3d0d0;
+  font-size: 13px; line-height: 1.5; text-align: left; animation: sp-help 0.5s ease-out 7s backwards; }
+.sp-help b { display: block; color: #fca5a5; font-size: 14px; margin-bottom: 4px; }
+.sp-help.now { animation: none; }
+.splash.ok .sp-help:not(.now) { display: none; }
+@keyframes sp-help { from { opacity: 0; visibility: hidden; } to { opacity: 0; visibility: hidden; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes sp-zoom { from { transform: scale(1.12); opacity: 0; } 20% { opacity: 1; } to { transform: scale(1); } }
 @keyframes sp-scan { to { top: calc(100% + 10px); } }

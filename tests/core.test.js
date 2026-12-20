@@ -153,8 +153,8 @@ test("exports", async () => {
       "brand/splash-bg.jpg": "data:image/jpeg;base64,CCCC", "vendor/fonts/orbitron-500.woff2": "data:font/woff2;base64,DDDD",
       "vendor/fonts/orbitron-700.woff2": "data:font/woff2;base64,EEEE" } };
   const html = C.exportGraph("html", g, assets).text;
-  // 5 <script> elements (vis, icons, core, data, app); nothing inside may close a script early
-  assert.equal((html.match(/<\/script>/g) || []).length, 5);
+  // 6 <script> elements (error hint, vis, icons, core, data, app); nothing inside may close a script early
+  assert.equal((html.match(/<\/script>/g) || []).length, 6);
   assert.ok(!/<!--(?!PPD)/.test(html.slice(html.indexOf("<script>"))));
   assert.ok(html.includes("Тест <\\/script>"));
   const outside = html.replace(/<script>[\s\S]*?<\/script>/g, "");  // markup outside inlined code

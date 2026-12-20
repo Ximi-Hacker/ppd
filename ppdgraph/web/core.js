@@ -85,8 +85,12 @@
   };
 
   // Unicode-aware word boundary (JS \b is ASCII-only).
+  // Lookbehind needs Safari 16.4+ (iOS 16.4). On older engines we fall back to simpler patterns
+  // instead of failing to load at all.
+  const HAS_LOOKBEHIND = (() => { try { new RegExp("(?<=a)b"); return true; } catch (e) { return false; } })();
+  const lb = (src, flags) => new RegExp(HAS_LOOKBEHIND ? src : src.replace(/\(\?<[=!](?:\[[^\]]*\]|[^)])*\)/g, ""), flags);
   const W = "\\p{L}\\p{N}_";
-  const B = `(?:(?<=[${W}])(?![${W}])|(?<![${W}])(?=[${W}]))`;
+  const B = HAS_LOOKBEHIND ? `(?:(?<=[${W}])(?![${W}])|(?<![${W}])(?=[${W}]))` : "\\b";
   const rx = (src, flags = "") => new RegExp(src.replace(/\\b/g, B), flags.includes("u") ? flags : flags + "u");
 
   const ORG_MARKERS = /(^|\s|")(ООО|ОАО|ЗАО|ПАО|АО|ИП|ТОВ|ФОП|ПП|ЧП|ПрАТ|LLC|Inc\.?|Ltd\.?|GmbH|Corp\.?|Университет|университет|Банк|банк|Bank|University|Company|Компания|компания)(\s|$|"|,)/u;
@@ -108,9 +112,9 @@
   const SCAN_PATTERNS = [
     ["email", /[\p{L}\p{N}_.+%-]+@[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*\.[A-Za-z]{2,}/gu],
     ["url", /(?:https?:\/\/|www\.)[^\s<>"'()\[\]]+/giu],
-    ["ip", /(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])/gu],
-    ["card", /(?<!\d)(?:\d{4}[ -]?){3}\d{4}(?!\d)/gu],
-    ["phone", /(?<![\p{L}\p{N}_+])(?:\+\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)\d{2,4}[\s-]?\d{2}[\s-]?\d{2}(?!\d)/gu],
+    ["ip", lb(String.raw`(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])`, "gu")],
+    ["card", lb(String.raw`(?<!\d)(?:\d{4}[ -]?){3}\d{4}(?!\d)`, "gu")],
+    ["phone", lb(String.raw`(?<![\p{L}\p{N}_+])(?:\+\d{1,3}[\s-]?)?(?:\(?\d{2,4}\)?[\s-]?)\d{2,4}[\s-]?\d{2}[\s-]?\d{2}(?!\d)`, "gu")],
   ];
   const ID_CONTEXT_RE = rx("(инн|іпн|ипн|рнокпп|снилс|паспорт|telegram id|tg id|\\bid\\b|\\bид\\b|telegram)[^\\p{L}\\p{N}_]*$");
 
