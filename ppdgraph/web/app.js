@@ -89,10 +89,45 @@
 
   // ------------------------------------------------------------------ vis sync
   const short = (s, n = 34) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-  function degree(id) {
-    let d = 0;
-    for (const e of edges.values()) if (e.from === id || e.to === id) d++;
-    return d;
+  // edge index + degree counts (keeps big imports linear instead of quadratic)
+  const edgeByKey = new Map();
+  const deg = new Map();
+  const degree = (id) => deg.get(id) || 0;
+  function edgeStore(e) {
+    edges.set(e.id, e); edgeByKey.set(edgeKey(e.from, e.to), e);
+    deg.set(e.from, degree(e.from) + 1); deg.set(e.to, degree(e.to) + 1);
+  }
+  function edgeUnstore(id) {
+    const e = edges.get(id);
+    if (!e) return;
+    edges.delete(id); edgeByKey.delete(edgeKey(e.from, e.to));
+    deg.set(e.from, degree(e.from) - 1); deg.set(e.to, degree(e.to) - 1);
+  }
+  function edgesClear() { edges.clear(); edgeByKey.clear(); deg.clear(); }
+
+  // Big graphs: drop the costly glow / curved edges (canvas shadows are slow on phones).
+  const isBig = () => nodes.size > 180 || edges.size > 260;
+  let bigMode = null;
+  function applyPerfMode() {
+    const big = isBig();
+    if (big === bigMode) return;
+    bigMode = big;
+    network.setOptions({ edges: { shadow: { enabled: !big }, smooth: edges.size > 700 ? false : { enabled: true, type: "continuous", roundness: 0.3 } } });
+    refreshNodes([...nodes.keys()]);
+  }
+
+  // Batch mode for imports: collect everything, then hand it to vis in one go.
+  let batch = null;
+  function beginBatch() { batch = { nodes: new Map(), edges: new Set(), relabeled: new Set(), touched: new Set() }; }
+  function endBatch() {
+    const b = batch; batch = null;
+    if (!b) return;
+    nodesDS.add([...b.nodes].map(([id, pos]) => { const v = visNode(nodes.get(id)); if (pos) { v.x = pos.x; v.y = pos.y; } return v; }));
+    edgesDS.add([...b.edges].map((id) => visEdge(edges.get(id))));
+    const upd = [...b.relabeled].filter((id) => !b.edges.has(id) && edges.has(id));
+    if (upd.length) edgesDS.update(upd.map((id) => visEdge(edges.get(id))));
+    applyPerfMode();
+    refreshNodes([...b.touched].filter((id) => !b.nodes.has(id)));
   }
   function tooltip(n) {
     const lines = [typeLabel(n.type) + ": " + n.value];
@@ -108,7 +143,7 @@
     return {
       id: n.id, label: short(n.type === "record" ? n.value : n.value), image: iconUrl(n.type), shape: "image",
       size: base + Math.min(16, deg * 0.9), title: tooltip(n), hidden: hiddenTypes.has(n.type),
-      shadow: { enabled: true, color: ((TYPES[n.type] || {}).color || "#22d3ee") + "aa", size: 14, x: 0, y: 0 },
+      shadow: { enabled: !bigMode, color: ((TYPES[n.type] || {}).color || "#22d3ee") + "aa", size: 14, x: 0, y: 0 },
     };
   }
   function visEdge(e) { return { id: e.id, from: e.from, to: e.to, label: e.label ? short(e.label, 40) : undefined }; }
@@ -150,6 +185,7 @@
     }
     const node = { id: n.id, type: n.type || "note", value: String(n.value ?? ""), props: { ...(n.props || {}) }, notes: n.notes || "" };
     nodes.set(node.id, node);
+    if (batch) { batch.nodes.set(node.id, pos || null); return node.id; }
     const v = visNode(node);
     if (pos) { v.x = pos.x; v.y = pos.y; }
     nodesDS.add(v);
@@ -159,17 +195,17 @@
   function addEdge(from, to, label) {
     if (!from || !to || from === to || !nodes.has(from) || !nodes.has(to)) return null;
     label = (label || "").trim();
-    for (const e of edges.values()) {
-      if (edgeKey(e.from, e.to) === edgeKey(from, to)) {
-        if (label && !e.label.split(", ").includes(label)) {
-          e.label = e.label ? e.label + ", " + label : label;
-          edgesDS.update(visEdge(e));
-        }
-        return e.id;
+    const ex = edgeByKey.get(edgeKey(from, to));
+    if (ex) {
+      if (label && !ex.label.split(", ").includes(label)) {
+        ex.label = ex.label ? ex.label + ", " + label : label;
+        if (batch) batch.relabeled.add(ex.id); else edgesDS.update(visEdge(ex));
       }
+      return ex.id;
     }
     const e = { id: "e" + ++edgeSeq + "_" + Date.now().toString(36), from, to, label };
-    edges.set(e.id, e);
+    edgeStore(e);
+    if (batch) { batch.edges.add(e.id); batch.touched.add(from); batch.touched.add(to); return e.id; }
     edgesDS.add(visEdge(e));
     refreshNodes([from, to]);
     return e.id;
@@ -180,7 +216,7 @@
     for (const id of ids) {
       for (const e of [...edges.values()]) {
         if (e.from === id || e.to === id) {
-          edges.delete(e.id); edgesDS.remove(e.id);
+          edgeUnstore(e.id); edgesDS.remove(e.id);
           touched.add(e.from); touched.add(e.to);
         }
       }
@@ -191,7 +227,7 @@
   function deleteEdge(id) {
     const e = edges.get(id);
     if (!e) return;
-    edges.delete(id); edgesDS.remove(id);
+    edgeUnstore(id); edgesDS.remove(id);
     refreshNodes([e.from, e.to]);
   }
 
@@ -228,6 +264,7 @@
       center = { x: view.x + 300, y: view.y };
     }
     const added = [];
+    beginBatch();
     for (const n of frag.nodes) {
       const isNew = !nodes.has(n.id);
       const pos = typeof n.x === "number" ? { x: n.x, y: n.y }
@@ -236,7 +273,8 @@
       if (isNew) added.push(n.id);
     }
     for (const e of frag.edges) addEdge(e.from, e.to, e.label);
-    refreshNodes(frag.nodes.map((n) => n.id));
+    endBatch();
+    refreshNodes(frag.nodes.filter((n) => nodes.has(n.id)).map((n) => n.id));
     if (!posGiven && !opts.noLayout) relayout();
     changed();
     return added;
@@ -328,14 +366,15 @@
   }
 
   function loadProject(p, opts = {}) {
-    nodes.clear(); edges.clear(); nodesDS.clear(); edgesDS.clear();
+    nodes.clear(); edgesClear(); nodesDS.clear(); edgesDS.clear(); bigMode = null;
     if (!opts.keepUndo) undoStack.length = 0;
     if (p.title) $("title").value = p.title;
     const hasPos = (p.nodes || []).some((n) => typeof n.x === "number");
     network.setOptions({ physics: { enabled: false } });
+    beginBatch();
     for (const n of p.nodes || []) addNode(n, typeof n.x === "number" ? { x: n.x, y: n.y } : null);
     for (const e of p.edges || []) addEdge(e.from, e.to, e.label);
-    refreshNodes([...nodes.keys()]);
+    endBatch();
     select([]);
     changed(true);
     if (!hasPos) relayout(); else network.fit();
@@ -465,8 +504,13 @@
       network.setOptions({ layout: { hierarchical: { enabled: false } } });
       hierarchical = false;
     }
-    network.setOptions({ physics: PHYSICS });
-    network.stabilize(400);
+    const n = nodes.size;
+    const phys = n > 180
+      ? { enabled: true, solver: "barnesHut", barnesHut: { gravitationalConstant: -9000, centralGravity: 0.15, springLength: 150, springConstant: 0.03, damping: 0.25, avoidOverlap: 0.05 },
+          stabilization: { enabled: true, iterations: n > 800 ? 150 : 250, updateInterval: 25, fit: true }, maxVelocity: 80, minVelocity: 2.5 }
+      : PHYSICS;
+    network.setOptions({ physics: phys });
+    network.stabilize(phys.stabilization.iterations);
   }
   function hierLayout() {
     hierarchical = true;
@@ -752,6 +796,7 @@
         arrows: { to: { enabled: false } },
       },
       physics: PHYSICS,
+      layout: { improvedLayout: false, randomSeed: 7 },  // improvedLayout is O(n²): freezes phones on big graphs
       interaction: { hover: true, multiselect: true, tooltipDelay: 250, navigationButtons: false, keyboard: false },
     });
     network.on("stabilizationIterationsDone", () => { network.setOptions({ physics: { enabled: false } }); network.fit({ animation: { duration: 300 } }); changed(); });
