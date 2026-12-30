@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Зарплата</title>
+<style>
+:root{--bg:#f3f1ec;--card:#fff;--ink:#1c2826;--dim:#5f6b68;--line:#dedad1;--main:#0f5f55;--soft:#dcebe7;--thread:#f2b84b;--red:#b3362b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:17px/1.35 Roboto,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;min-height:48px;cursor:pointer}
+main{flex:1;overflow-y:auto;padding:16px 16px 24px}
+h1{font-size:26px;margin:4px 0 14px}
+h2{font-size:17px;margin:24px 0 8px}
+.card{background:var(--card);border-radius:14px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;width:100%;padding:10px 14px;text-align:left;min-height:60px}
+.row+.row{border-top:1px solid var(--line)}
+label.row{margin:0;color:inherit;font-size:inherit}
+.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.row b{font-weight:600}
+.row small{display:block;color:var(--dim);font-size:14px}
+.sum{font-weight:600;white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.chips button{flex:1 0 auto;padding:0 7px;background:var(--card);border-radius:10px;font-size:15px}
+.chips .on{background:var(--main);color:#fff}
+.total{background:var(--main);color:#fff;border-radius:16px;padding:7px}
+.total>div{border:2px dashed var(--thread);border-radius:11px;padding:14px;text-align:center}
+.total .big{font-size:38px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
+.nav2{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.nav2 .ar{width:52px;height:48px;font-size:26px;background:var(--card);border-radius:10px}
+.nav2 .ar:disabled{opacity:.35}
+.nav2 .mid{position:relative;flex:1;text-align:center;font-weight:600;padding:4px}
+.nav2 .mid small{display:block;font-weight:400;color:var(--dim)}
+.nav2 input{position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.nav2 input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%}
+.qty{width:84px;height:50px;border:2px solid var(--line);border-radius:10px;text-align:center;font-size:21px;font-weight:600;background:#fff}
+.qty.has{border-color:var(--main);background:var(--soft)}
+input:focus{outline:none;border-color:var(--main)!important}
+button:focus-visible{outline:3px solid var(--thread);outline-offset:-3px}
+.btn{width:100%;min-height:54px;border-radius:12px;background:var(--main);color:#fff;font-weight:600;padding:0 14px}
+.btn.sec{background:var(--soft);color:var(--main)}
+.btn.red{background:none;color:var(--red)}
+.empty{text-align:center;color:var(--dim);padding:28px 16px}
+.foot{display:none;background:var(--card);border-top:1px solid var(--line);padding:10px 16px;align-items:center;gap:12px}
+.foot .btn{width:auto;padding:0 24px}
+.foot b{display:block;font-size:21px}.foot small{color:var(--dim)}
+nav{display:flex;background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;min-height:60px;color:var(--dim);font-size:15px;border-top:3px solid transparent}
+nav .on{color:var(--main);font-weight:600;border-color:var(--main)}
+@media(max-height:450px){nav{display:none}}
+.dlg{position:fixed;inset:0;background:#0008;display:none;align-items:flex-end}
+.dlg.open{display:flex}
+.dlg form{background:var(--bg);width:100%;max-height:100%;overflow:auto;border-radius:18px 18px 0 0;padding:20px 16px}
+.dlg h2{margin:0 0 14px;font-size:21px}
+label{display:block;margin-bottom:12px;color:var(--dim);font-size:15px}
+label input[type=text]{display:block;width:100%;height:54px;margin-top:4px;padding:0 14px;border:2px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font-size:20px}
+label.chk{display:flex;gap:12px;align-items:center;min-height:48px;color:var(--ink)}
+.chk input{width:24px;height:24px;flex:none;accent-color:var(--main)}
+.err{color:var(--red);min-height:24px;margin:0 0 8px}
+.dlg .btn{margin-top:8px}
+</style>
+</head>
+<body>
+<main id="main"></main>
+<div class="foot" id="foot"><div class="grow"><small id="footCap"></small><b id="footSum"></b></div><button class="btn" id="done">Готово</button></div>
+<nav id="nav"><button data-tab="pay">Зарплата</button><button data-tab="add">Пошив</button><button data-tab="models">Модели</button></nav>
+<div class="dlg" id="dlg"><form id="form" autocomplete="off"></form></div>
+<script>
+'use strict';
+// Данные: models [{id,name,price,off}], log {дата:{idМодели:{q,p}}}. Цены в копейках.
+// Цена хранится в каждой записи, чтобы новая расценка не меняла прошлую зарплату.
+const $ = id => document.getElementById(id), KEY = 'zarplata';
+const MON = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+const MOG = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+const DOW = ['воскресенье','понедельник','вторник','среда','четверг','пятница','суббота'];
+const PER = {today:'Сегодня', yest:'Вчера', week:'7 дней', month:'Месяц', year:'Год'};
+
+let db = {models:[], log:{}, next:1}, broken = false;
+let tab = 'pay', per = 'month', shift = 0, seenToday = today(), day = seenToday;
+
+function load() {
+  const s = window.Store ? window.Store.load() : (localStorage.getItem(KEY) || '');
+  if (s === '') return;
+  const d = JSON.parse(s);
+  if (!d || !Array.isArray(d.models) || !d.log) throw new Error('bad data');
+  db = d;
+}
+function save() {
+  const s = JSON.stringify(db);
+  const ok = window.Store ? window.Store.save(s) : (localStorage.setItem(KEY, s), true);
+  if (!ok) $('footCap').textContent = 'Не сохранилось! Проверьте память телефона';
+  return ok;
+}
+
+function iso(d) { return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function today() { return iso(new Date()); }
+function parse(s) { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d, 12); }
+function plus(s, n) { const d = parse(s); d.setDate(d.getDate()+n); return iso(d); }
+// Сдвиг месяца от текущего: 0 — этот, -1 — прошлый.
+function monthShift(s) { const a = parse(today()), b = parse(s); return (b.getFullYear()-a.getFullYear())*12 + b.getMonth()-a.getMonth(); }
+function human(s) {
+  const d = parse(s), y = d.getFullYear();
+  return d.getDate() + ' ' + MOG[d.getMonth()] + (y === new Date().getFullYear() ? '' : ' ' + y);
+}
+function money(k) {
+  const r = String(Math.floor(k/100)).replace(/\B(?=(\d{3})+$)/g, '\u00a0'), c = k % 100;
+  return r + (c ? ',' + String(c).padStart(2,'0') : '') + '\u00a0грн';
+}
+function plural(n, a, b, c) {
+  const t = n % 100, o = n % 10;
+  return n + ' ' + (t > 10 && t < 15 ? c : o === 1 ? a : o > 1 && o < 5 ? b : c);
+}
+const days = n => plural(n, 'рабочий день', 'рабочих дня', 'рабочих дней');
+function esc(s) { return s.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'); }
+const model = id => db.models.find(m => m.id === +id);
+
+function range() {
+  const t = today(), n = parse(t), y = n.getFullYear();
+  if (per === 'today') return [t, t, human(t)];
+  if (per === 'yest') { const d = plus(t,-1); return [d, d, human(d)]; }
+  if (per === 'week') { const d = plus(t,-6); return [d, t, human(d) + ' – ' + human(t)]; }
+  if (per === 'month') {
+    const a = new Date(y, n.getMonth()+shift, 1, 12), b = new Date(y, n.getMonth()+shift+1, 0, 12);
+    return [iso(a), iso(b), MON[a.getMonth()] + ' ' + a.getFullYear()];
+  }
+  return [(y+shift)+'-01-01', (y+shift)+'-12-31', (y+shift)+' год'];
+}
+function stats(from, to) {
+  const r = {sum:0, qty:0, days:[], models:{}};
+  for (const d of Object.keys(db.log).sort().reverse()) {
+    if (d < from || d > to) continue;
+    let s = 0, q = 0;
+    for (const [id, e] of Object.entries(db.log[d])) {
+      const m = r.models[id] || (r.models[id] = {sum:0, qty:0});
+      s += e.q*e.p; q += e.q; m.sum += e.q*e.p; m.qty += e.q;
+    }
+    r.days.push({d, s, q}); r.sum += s; r.qty += q;
+  }
+  return r;
+}
+
+function render() {
+  for (const b of $('nav').children) b.classList.toggle('on', b.dataset.tab === tab);
+  $('foot').style.display = 'none';
+  if (broken) {
+    $('main').innerHTML = '<h1>Не удалось прочитать данные</h1><p>Записи не изменены. Закройте приложение и откройте снова.</p>';
+    $('nav').style.display = 'none';
+    return;
+  }
+  ({pay:renderPay, add:renderAdd, models:renderModels})[tab]();
+}
+function go(t) { tab = t; render(); $('main').scrollTop = 0; }
+
+const row = (attr, name, info, sum) =>
+  `<${attr ? 'button ' + attr : 'div'} class="row"><div class="grow"><b>${name}</b><small>${info}</small></div><span class="sum">${money(sum)}</span></${attr ? 'button' : 'div'}>`;
+
+function renderPay() {
+  const [from, to, title] = range(), r = stats(from, to), nav = per === 'month' || per === 'year';
+  let h = '<h1>Зарплата</h1><div class="chips">' + Object.entries(PER).map(([k,v]) =>
+    `<button data-per="${k}" class="${k===per?'on':''}">${v}</button>`).join('') + '</div>';
+  h += '<div class="nav2">' + (nav ? '<button class="ar" data-shift="-1" aria-label="Раньше">‹</button>' : '') +
+    `<div class="mid">${title}</div>` + (nav ? `<button class="ar" data-shift="1" aria-label="Позже" ${shift>=0?'disabled':''}>›</button>` : '') + '</div>';
+  h += `<div class="total"><div><div class="big" id="total">${money(r.sum)}</div>${r.qty} шт. · ${days(r.days.length)}</div></div>`;
+  if (!r.days.length) h += '<p class="empty">За это время записей нет</p><button class="btn" data-go="add">Записать пошив</button>';
+  else {
+    h += '<h2>По моделям</h2><div class="card">' + Object.entries(r.models).sort((a,b) => b[1].sum-a[1].sum)
+      .map(([id,m]) => row('', esc(model(id).name), m.qty + ' шт.', m.sum)).join('') + '</div>';
+    if (per === 'year') {
+      const mm = {};
+      for (const x of r.days) { const k = x.d.slice(0,7), o = mm[k] || (mm[k] = {s:0,q:0,n:0}); o.s += x.s; o.q += x.q; o.n++; }
+      h += '<h2>По месяцам</h2><div class="card">' + Object.entries(mm)
+        .map(([k,o]) => row(`data-month="${k}"`, MON[+k.slice(5)-1], `${o.q} шт. · ${days(o.n)}`, o.s)).join('') + '</div>';
+    } else h += '<h2>По дням</h2><div class="card">' + r.days
+      .map(x => row(`data-day="${x.d}"`, human(x.d), `${DOW[parse(x.d).getDay()]} · ${x.q} шт.`, x.s)).join('') + '</div>';
+  }
+  $('main').innerHTML = h;
+}
+
+function renderAdd() {
+  const t = today(), log = db.log[day] || {};
+  const list = db.models.filter(m => !m.off || log[m.id]);
+  let h = '<h1>Пошив за день</h1><div class="nav2"><button class="ar" data-dayshift="-1" aria-label="День назад">‹</button>' +
+    `<div class="mid">${human(day)}<small>${day===t ? 'сегодня' : day===plus(t,-1) ? 'вчера' : DOW[parse(day).getDay()]} · выбрать дату</small><input type="date" id="date" aria-label="Выбрать дату" value="${day}" max="${t}"></div>` +
+    `<button class="ar" data-dayshift="1" aria-label="День вперёд" ${day>=t?'disabled':''}>›</button></div>`;
+  if (!list.length) h += '<p class="empty">Сначала добавьте модель и её цену</p><button class="btn" data-model="0">Добавить модель</button>';
+  else {
+    h += '<div class="card">' + list.map(m => {
+      const e = log[m.id];
+      return `<label class="row"><div class="grow"><b>${esc(m.name)}</b><small id="s${m.id}"></small></div><input class="qty" data-id="${m.id}" inputmode="numeric" maxlength="4" placeholder="0" aria-label="Количество ${esc(m.name)}" value="${e?e.q:''}"></label>`;
+    }).join('') + '</div>';
+    $('foot').style.display = 'flex';
+  }
+  $('main').innerHTML = h;
+  if (list.length) { list.forEach(m => rowInfo(m.id)); footer(); }
+}
+function rowInfo(id) {
+  const e = (db.log[day] || {})[id], m = model(id);
+  $('s'+id).textContent = e ? `${e.q} × ${money(e.p)} = ${money(e.q*e.p)}` : money(m.price) + ' за штуку';
+  document.querySelector(`.qty[data-id="${id}"]`).classList.toggle('has', !!e);
+}
+function footer() {
+  const r = stats(day, day);
+  $('footCap').textContent = `За день: ${r.qty} шт.`;
+  $('footSum').textContent = money(r.sum);
+}
+function setQty(id, q) {
+  const l = db.log[day] || (db.log[day] = {});
+  if (q > 0) { if (l[id]) l[id].q = q; else l[id] = {q, p: model(id).price}; }
+  else delete l[id];
+  if (!Object.keys(l).length) delete db.log[day];
+}
+
+function renderModels() {
+  const list = db.models.filter(m => !m.off);
+  $('main').innerHTML = '<h1>Модели</h1>' + (list.length
+    ? '<div class="card">' + list.map(m => row(`data-model="${m.id}"`, esc(m.name), 'Изменить', m.price)).join('') + '</div><br>'
+    : '<p class="empty">Добавьте модель, например C19, и цену за штуку</p>') + '<button class="btn" data-model="0">Добавить модель</button>';
+}
+
+function used(id) { return Object.values(db.log).some(l => l[id]); }
+function openModel(id) {
+  const m = model(id);
+  $('form').innerHTML = `<h2>${m ? 'Изменить модель' : 'Новая модель'}</h2>
+<label>Модель<input type="text" id="fName" maxlength="40" placeholder="Например, C19" value="${m?esc(m.name):''}"></label>
+<label>Цена за штуку, грн<input type="text" id="fPrice" inputmode="decimal" maxlength="9" placeholder="Например, 155" value="${m?String(m.price/100).replace('.',','):''}"></label>
+${m && used(id) ? '<label class="chk"><input type="checkbox" id="fOld">Пересчитать и старые записи по этой цене</label>' : ''}
+<p class="err" id="fErr" role="alert"></p>
+<button class="btn" type="submit">Сохранить</button><button class="btn sec" type="button" data-close>Отмена</button>
+${m ? '<button class="btn red" type="button" id="fDel">Удалить модель</button>' : ''}`;
+  $('form').onsubmit = ev => {
+    ev.preventDefault();
+    const name = $('fName').value.trim(), ps = $('fPrice').value.replace(/\s/g,'').replace(',','.');
+    const price = /^\d+(\.\d{1,2})?$/.test(ps) ? Math.round(ps*100) : 0;
+    const err = !name ? 'Напишите название модели'
+      : db.models.some(x => !x.off && x !== m && x.name.toLowerCase() === name.toLowerCase()) ? 'Такая модель уже есть'
+      : !price ? 'Напишите цену, например 155 или 155,50' : '';
+    if (err) { $('fErr').textContent = err; return; }
+    const before = JSON.stringify(db);
+    if (m) {
+      m.name = name; m.price = price;
+      if ($('fOld') && $('fOld').checked) for (const l of Object.values(db.log)) if (l[id]) l[id].p = price;
+    } else db.models.push({id: db.next++, name, price});
+    if (!save()) { db = JSON.parse(before); close(); render(); alert('Не сохранилось. Проверьте память телефона'); return; }
+    close(); render();
+  };
+  if (m) $('fDel').onclick = () => {
+    const b = $('fDel');
+    if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Точно удалить? Заработанное останется'; return; }
+    if (used(id)) m.off = true; else db.models = db.models.filter(x => x !== m);
+    save(); close(); render();
+  };
+  $('dlg').classList.add('open');
+  if (!m) $('fName').focus();
+}
+function close() { $('dlg').classList.remove('open'); $('form').innerHTML = ''; }
+
+// Кнопка «Назад» телефона: true — обработали сами, false — выйти.
+function onBack() {
+  if ($('dlg').classList.contains('open')) { close(); return true; }
+  if (tab !== 'pay' && !broken) { go('pay'); return true; }
+  return false;
+}
+
+document.addEventListener('click', ev => {
+  if (ev.target === $('dlg')) return close();
+  const b = ev.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (b.id === 'done') { per = day === today() ? 'today' : 'month'; shift = per === 'month' ? monthShift(day) : 0; go('pay'); }
+  else if (d.tab) { if (d.tab === 'add' && tab !== 'add') day = today(); go(d.tab); }
+  else if (d.go) { day = per === 'yest' ? plus(today(),-1) : today(); go(d.go); }
+  else if (d.per) { per = d.per; shift = 0; render(); }
+  else if (d.shift) { shift += +d.shift; render(); }
+  else if (d.month) { per = 'month'; shift = monthShift(d.month + '-01'); go('pay'); }
+  else if (d.day) { day = d.day; go('add'); }
+  else if (d.dayshift) { day = plus(day, +d.dayshift); render(); }
+  else if (d.model) openModel(+d.model);
+  else if ('close' in d) close();
+});
+document.addEventListener('input', ev => {
+  const i = ev.target; if (!i.classList.contains('qty')) return;
+  i.value = i.value.replace(/\D/g, '');
+  setQty(+i.dataset.id, +i.value); rowInfo(+i.dataset.id); footer(); save();
+});
+document.addEventListener('change', ev => {
+  if (ev.target.id !== 'date') return;
+  const v = ev.target.value;
+  if (v && v <= today()) day = v;
+  render();
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && ev.target.classList.contains('qty')) ev.target.blur();
+});
+// Приложение осталось открытым за полночь: переходим на новый день.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || today() === seenToday) return;
+  if (day === seenToday) day = today();
+  seenToday = today(); shift = 0;
+  if (!$('dlg').classList.contains('open')) render();
+});
+
+try { load(); } catch (e) { broken = true; }
+render();
+</script>
+</body>
+</html>
