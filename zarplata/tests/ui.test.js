@@ -14,12 +14,12 @@ const shots = process.argv[2];
   const setDate = d => p.evaluate(d => { const i = document.getElementById('date'); i.value = d; i.dispatchEvent(new Event('change',{bubbles:true})); }, d);
   const per = async k => { await tab('pay'); await p.click(`[data-per=${k}]`); return total(); };
 
-  await tab('add'); assert(await p.isVisible('text=Сначала добавьте модель'));
+  await tab('add'); assert(await p.isVisible('text=Спочатку додайте модель'));
   await addModel('C19', '155'); await addModel('C16', '80,50'); await addModel('C202 <b>', '1200');
   await p.click('main [data-model="0"]'); await p.fill('#fName', 'c19'); await p.fill('#fPrice', '1'); await p.click('[type=submit]');
-  assert.equal(await p.textContent('#fErr'), 'Такая модель уже есть');
+  assert.equal(await p.textContent('#fErr'), 'Така модель уже є');
   await p.fill('#fName', 'X'); await p.fill('#fPrice', '0'); await p.click('[type=submit]');
-  assert.match(await p.textContent('#fErr'), /цену/); await shot('dialog');
+  assert.match(await p.textContent('#fErr'), /ціну/); await shot('dialog');
   assert.equal(await p.evaluate('onBack()'), true); await shot('models');
 
   await tab('add'); await p.fill('[data-id="1"].qty', '9'); await p.fill('[data-id="2"].qty', '3'); await shot('add');
@@ -52,6 +52,6 @@ const shots = process.argv[2];
   assert.equal(await p.inputValue('#date'), '2027-01-01');
   // повреждённые данные не перезаписываются
   await p.evaluate(() => localStorage.setItem('zarplata', '{oops')); await p.reload();
-  assert(await p.isVisible('text=Не удалось прочитать данные')); assert.equal(await p.evaluate(() => localStorage.getItem('zarplata')), '{oops');
+  assert(await p.isVisible('text=Не вдалося прочитати дані')); assert.equal(await p.evaluate(() => localStorage.getItem('zarplata')), '{oops');
   assert.deepEqual(errs, []); await b.close(); console.log('OK');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         web = new WebView(this);
-        web.setBackgroundColor(0xFFF3F1EC);
+        web.setBackgroundColor(0xFF0F1716);
         web.getSettings().setJavaScriptEnabled(true);
         web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new Store(getFilesDir()), "Store");
